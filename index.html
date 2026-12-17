@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>DEADEYE SHOWDOWN — Finger-Gun Quickdraw</title>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <div id="app">
+      <!-- Fullscreen Stylized Wild West Canvas -->
+      <canvas id="game-canvas"></canvas>
+
+      <!-- Top Western HUD -->
+      <header id="hud-top" class="hidden">
+        <div class="hud-left">
+          <div class="stat-pill bounty-pill">
+            <span class="label">BOUNTY</span>
+            <span id="hud-score" class="value">$0</span>
+          </div>
+          <div id="hud-combo" class="stat-pill combo-pill hidden">
+            <span class="value">x2 STREAK</span>
+          </div>
+          <div class="stat-pill">
+            <span class="label">ROUND</span>
+            <span id="hud-round" class="value">#1</span>
+          </div>
+          <div id="hud-draw-pill" class="stat-pill">
+            <span class="label">FASTEST</span>
+            <span id="hud-fastest" class="value">--</span>
+          </div>
+        </div>
+
+        <div class="hud-center">
+          <div class="wanted-banner">
+            <div id="hud-outlaw-name" class="outlaw-name">RATTLESNAKE RICK</div>
+            <div id="hud-cue-text" class="cue-text">WAIT FOR THE SIGNAL...</div>
+          </div>
+        </div>
+
+        <div class="hud-right">
+          <div id="hud-lives" class="lives-pill" title="Sheriff Stars">⭐⭐⭐</div>
+          <button id="btn-mute" class="icon-btn" title="Toggle Sound">🔊</button>
+          <button id="btn-menu" class="icon-btn" title="Return to Saloon Menu">⚙️</button>
+        </div>
+      </header>
+
+      <!-- Dramatic Center Western Stamp -->
+      <div id="center-stamp" class="center-stamp hidden">
+        <div id="stamp-top" class="stamp-top">QUICKDRAW!</div>
+        <div id="stamp-main" class="stamp-main">BULLSEYE!</div>
+        <div id="stamp-sub" class="stamp-sub">DRAW TIME: 0.41s</div>
+      </div>
+
+      <!-- Live Mic "PEW!" Trigger Bar (bottom-left) -->
+      <div id="mic-hud" class="mic-hud">
+        <div class="mic-hud-top">
+          <span id="mic-dot" class="status-dot"></span>
+          <span class="mic-label">MIC "PEW!" TRIGGER</span>
+          <span id="mic-fire-badge" class="mic-fire-badge">PEW!</span>
+        </div>
+        <div class="vu-track">
+          <div id="vu-fill" class="vu-fill"></div>
+          <div id="vu-threshold" class="vu-threshold"></div>
+        </div>
+        <div class="mic-slider-row">
+          <span>Sens</span>
+          <input id="mic-sens-hud" type="range" min="15" max="95" value="62" />
+          <span id="mic-status-short" class="mic-short">Off</span>
+        </div>
+      </div>
+
+      <!-- Webcam Dual-Hand Skeleton PiP (bottom-right) -->
+      <div id="pip-panel" class="pip-panel">
+        <div class="pip-header">
+          <span id="pip-dot" class="status-dot"></span>
+          <span>HAND TRACKER</span>
+          <span id="dual-badge" class="dual-badge hidden">DUAL WIELD</span>
+        </div>
+        <div class="pip-video-wrap">
+          <video id="webcam-video" autoplay playsinline muted></video>
+          <canvas id="hand-canvas" width="320" height="240"></canvas>
+          <div id="pip-placeholder" class="pip-placeholder">
+            <span>🖐️ Camera Off</span>
+          </div>
+        </div>
+        <div id="pip-status" class="pip-status">Point finger-gun at screen</div>
+      </div>
+
+      <!-- Title & Setup Overlay -->
+      <div id="setup-overlay" class="modal-overlay">
+        <div class="wanted-card">
+          <div class="wanted-ribbon">★ WANTED: FASTEST FINGER IN THE WEST ★</div>
+          <h1 class="game-title">DEADEYE SHOWDOWN</h1>
+          <p class="game-subtitle">
+            Aim with your <strong>finger-gun</strong> (1 or 2 hands!) and yell <strong>"PEW!"</strong> into your mic to blast outlaws before they draw!
+          </p>
+
+          <div class="setup-grid">
+            <div class="setup-box">
+              <label class="box-label">1. GAME MODE</label>
+              <div class="segmented" id="mode-toggle">
+                <button data-mode="duel" class="seg-btn active">🤠 Quickdraw Duel</button>
+                <button data-mode="saloon" class="seg-btn">🚪 Saloon Shootout</button>
+              </div>
+              <div id="mode-desc" class="box-hint">
+                Classic Wild Gunman! Wait for "FIRE!!", then aim &amp; yell "PEW!" faster than the outlaw. Watch out for Twin Desperados!
+              </div>
+            </div>
+
+            <div class="setup-box">
+              <label class="box-label">2. AIM &amp; TRIGGER SETUP</label>
+              <div class="segmented" id="aim-toggle">
+                <button data-aim="webcam" class="seg-btn active">🖐️ Webcam Finger-Gun</button>
+                <button data-aim="mouse" class="seg-btn">🖱️ Mouse Aim</button>
+              </div>
+              <div class="hw-row">
+                <button id="btn-enable-both" class="action-chip primary-chip">📷 + 🎙️ Enable Camera &amp; Mic</button>
+                <button id="btn-enable-mic" class="action-chip">🎙️ Mic Only</button>
+                <label class="dual-toggle">
+                  <input id="chk-dual-wield" type="checkbox" checked />
+                  <span>Dual Wield (2 Hands)</span>
+                </label>
+              </div>
+              <div id="setup-hw-status" class="box-hint">
+                Tip: Headphones prevent speaker gunshots from echoing into your mic. You can also drop your thumb like a hammer or press Space/Click!
+              </div>
+            </div>
+
+            <div class="setup-box mic-test-box">
+              <div class="mic-test-head">
+                <label class="box-label">3. LIVE "PEW!" MIC TEST</label>
+                <span id="setup-pew-flash" class="pew-flash">💥 PEW DETECTED!</span>
+              </div>
+              <div class="vu-track large-vu">
+                <div id="setup-vu-fill" class="vu-fill"></div>
+                <div id="setup-vu-threshold" class="vu-threshold"></div>
+              </div>
+              <div class="mic-slider-row">
+                <span>Mic Sensitivity</span>
+                <input id="mic-sens-setup" type="range" min="15" max="95" value="62" />
+                <span id="setup-sens-val">62%</span>
+              </div>
+            </div>
+          </div>
+
+          <button id="btn-start-game" class="draw-btn">
+            <span>DRAW! START SHOWDOWN</span>
+          </button>
+
+          <div class="record-line">
+            High Bounty: <strong id="setup-best-score">$0</strong> • Fastest Draw: <strong id="setup-best-draw">--</strong>
+          </div>
+        </div>
+      </div>
+
+      <!-- Game Over Overlay -->
+      <div id="gameover-overlay" class="modal-overlay hidden">
+        <div class="wanted-card gameover-card">
+          <div class="wanted-ribbon danger">★ OUTLAWED! SHOWDOWN OVER ★</div>
+          <h2 class="gameover-title">BIT THE DUST!</h2>
+          <div class="summary-grid">
+            <div class="sum-box">
+              <span class="sum-label">BOUNTY EARNED</span>
+              <span id="go-score" class="sum-val gold">$0</span>
+            </div>
+            <div class="sum-box">
+              <span class="sum-label">OUTLAWS DROPPED</span>
+              <span id="go-kills" class="sum-val">0</span>
+            </div>
+            <div class="sum-box">
+              <span class="sum-label">FASTEST DRAW</span>
+              <span id="go-fastest" class="sum-val">--</span>
+            </div>
+            <div class="sum-box">
+              <span class="sum-label">HIGH BOUNTY</span>
+              <span id="go-best" class="sum-val gold">$0</span>
+            </div>
+          </div>
+          <div class="go-actions">
+            <button id="btn-play-again" class="draw-btn">REMATCH! • PLAY AGAIN</button>
+            <button id="btn-back-setup" class="action-chip">Change Mode / Setup</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

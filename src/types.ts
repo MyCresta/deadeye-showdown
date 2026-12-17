@@ -1,0 +1,52 @@
+export type GameMode = 'duel' | 'saloon';
+export type AimSource = 'webcam' | 'mouse';
+export type FireMode = 'mic-and-thumb' | 'mic-only' | 'thumb-or-click';
+
+export interface AimReticle {
+  id: number; // 0 = first hand (gold/red), 1 = second hand (cyan/gold)
+  handedness: 'Left' | 'Right' | 'Mouse';
+  /** Normalized screen coordinates 0..1 */
+  x: number;
+  y: number;
+  /** True when hand is pointing / ready to shoot */
+  armed: boolean;
+  /** True when classic finger-gun gesture (index out, ring/pinky curled) */
+  isFingerGun: boolean;
+  /** Visual recoil kick 0..1 */
+  recoil: number;
+  /** True on the exact frame thumb-hammer snapped down */
+  thumbTriggered: boolean;
+}
+
+export interface HandTrackerState {
+  source: AimSource;
+  ready: boolean;
+  cameraActive: boolean;
+  handsDetected: number;
+  reticles: AimReticle[];
+  rawMirroredHands: Array<{
+    handedness: 'Left' | 'Right';
+    landmarks: Array<{ x: number; y: number }>;
+  }>;
+  error: string | null;
+  statusText: string;
+}
+
+export interface MicState {
+  active: boolean;
+  level: number; // 0..1 current visual meter level
+  noiseFloor: number; // 0..1 ambient baseline
+  threshold: number; // 0..1 trigger threshold
+  sensitivity: number; // 0.1..1.0 user slider
+  triggeredThisFrame: boolean;
+  lastTriggerMs: number;
+  error: string | null;
+  statusText: string;
+}
+
+export interface ShotEvent {
+  x: number; // 0..1 screen coords
+  y: number; // 0..1 screen coords
+  reticleId: number;
+  trigger: 'mic' | 'thumb' | 'click';
+}
