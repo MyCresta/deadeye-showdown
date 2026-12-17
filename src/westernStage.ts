@@ -1,4 +1,4 @@
-import { type AimReticle, type GameMode } from './types';
+import type { AimReticle, GameMode } from './types';
 
 export interface OutlawStyle {
   id: string;
@@ -106,6 +106,22 @@ export interface ActiveTarget {
   vx?: number;
   vy?: number;
   label?: string;
+}
+
+// A single screen-space hit test for the highlight, progress ring and shot.
+export function targetAt(targets: ActiveTarget[], x: number, y: number, liveOnly: boolean): ActiveTarget | null {
+  let closest: ActiveTarget | null = null;
+  let best = Infinity;
+  for (const t of targets) {
+    if (t.state === 'hit' || t.state === 'fired_at_player' || t.state === 'fled') continue;
+    if (liveOnly && (t.kind === 'innocent' || t.state !== 'fire_ready')) continue;
+    const d = Math.hypot((x - t.x) / (t.radiusX * 1.25), (y - t.y) / (t.radiusY * 1.18));
+    if (d <= 1 && d < best) {
+      closest = t;
+      best = d;
+    }
+  }
+  return closest;
 }
 
 export interface BulletHole {
@@ -371,12 +387,7 @@ export class WesternStageRenderer {
 
     // Draw dual-wield aiming crosshairs crisp & unshaken on top
     for (const reticle of reticles) {
-      const hovered = targets.some(
-        (t) =>
-          (t.state === 'fire_ready' || t.state === 'waiting' || t.kind === 'bottle') &&
-          Math.abs(reticle.x - t.x) <= t.radiusX * 1.1 &&
-          Math.abs(reticle.y - t.y) <= t.radiusY * 1.1
-      );
+      const hovered = targetAt(targets, reticle.x, reticle.y, true) !== null;
       this.drawCrosshair(ctx, w, h, reticle, hovered, reticles.length > 1);
     }
   }
@@ -881,7 +892,7 @@ export class WesternStageRenderer {
     const x = reticle.x * w;
     const y = reticle.y * h;
     const kick = reticle.recoil * 16;
-    const baseR = (lockedOn ? 24 : 28) + kick;
+    const baseR = 25 + kick;
     const primaryColor =
       reticle.id === 1 ? '#38bdf8' : lockedOn ? '#fde047' : '#ef4444';
 

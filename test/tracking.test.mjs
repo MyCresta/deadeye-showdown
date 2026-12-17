@@ -1,57 +1,54 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { GestureTrigger } from '../src/gestureTrigger.ts';
+import { AimFilter, RaiseTrigger } from '../src/aim.ts';
+import { targetAt } from '../src/westernStage.ts';
 
-function session(fingerMode = false) {
-  const trigger = new GestureTrigger();
-  let time = 0;
-  function sample(y = 0.5, thumbRatio = 1, x = 0.4) {
-    time += 33;
-    return trigger.update({ time, rawX: x, rawY: y, x, y, thumbRatio }, 0.18, fingerMode);
-  }
-  function hold() {
-    for (let i = 0; i < 10; i++) assert.equal(sample(), null);
-    assert.equal(trigger.progress, 1);
-  }
-  return { trigger, sample, hold };
-}
-
-test('holding, aiming higher and single-frame spikes do not shoot', () => {
-  const { sample, hold } = session();
-  hold();
-  assert.equal(sample(0.39), null);
-  assert.equal(sample(), null);
-  for (let i = 0; i < 20; i++) assert.equal(sample(0.37), null);
-  assert.equal(sample(), null);
+test('hold ignores waiting and innocent targets, including in overlapping hit areas', () => {
+  const target = { x: 0.5, y: 0.5, radiusX: 0.1, radiusY: 0.1, kind: 'outlaw', state: 'fire_ready' };
+  const waiting = { ...target, state: 'waiting' };
+  const innocent = { ...target, kind: 'innocent', x: 0.55 };
+  assert.equal(targetAt([waiting, innocent], 0.55, 0.5, true), null);
+  assert.equal(targetAt([innocent, target], 0.55, 0.5, true), target);
+  assert.equal(targetAt([innocent, target], 0.55, 0.5, false), innocent);
+  assert.equal(targetAt([target], 0.61, 0.61, true), null);
 });
 
-test('one up-and-back flick fires once at the original aim', () => {
-  const { sample, hold } = session();
-  hold();
-  assert.equal(sample(0.4), null);
-  assert.equal(sample(0.39), null);
-  assert.deepEqual(sample(0.49), { kind: 'flick', fireX: 0.4, fireY: 0.5 });
-  for (const y of [0.4, 0.39, 0.5]) assert.equal(sample(y), null);
-});
-
-test('a dropout between the flick and return cancels the gesture', () => {
-  const { trigger, sample, hold } = session();
-  hold();
-  sample(0.39);
-  sample(0.38);
-  trigger.reset();
-  assert.equal(sample(), null);
-  assert.equal(trigger.progress, 0);
-});
-
-test('a thumb drop needs two samples and only works in finger mode', () => {
-  for (const enabled of [false, true]) {
-    const { sample, hold } = session(enabled);
-    hold();
-    assert.equal(sample(0.5, 0.4), null);
-    assert.equal(sample(), null);
-    assert.equal(sample(0.5, 0.4), null);
-    const shot = sample(0.5, 0.4);
-    assert.equal(shot?.kind, enabled ? 'thumb' : undefined);
+test('still aim suppresses jitter and an isolated jump without losing a real sweep', () => {
+  for (const fps of [15, 30, 60]) {
+    const aim = new AimFilter();
+    const frame = (x) => {
+      aim.sample(x, 0.5, 1 / fps, false);
+      for (let i = 0; i < 60 / fps; i++) aim.advance(1 / 60);
+    };
+    for (let i = 0; i < fps; i++) {
+      frame(i % 2 ? 0.51 : 0.49);
+      assert.ok(Math.abs(aim.x - 0.5) < 0.004);
+    }
+    frame(0.9);
+    assert.ok(aim.x < 0.51);
+    for (let i = 0; i < Math.ceil(fps * 0.16); i++) frame(0.8);
+    assert.ok(aim.x > 0.775);
   }
+});
+
+test('raising fires once per low-to-high cycle, never on a spike or after loss', () => {
+  const trigger = new RaiseTrigger();
+  let shots = 0, t = 0;
+  function keep(height, samples) {
+    for (let i = 0; i < samples; i++) shots += Number(trigger.update(height, t += 33));
+  }
+  keep(0.5, 10);
+  keep(-0.5, 6);
+  keep(0.1, 1);
+  keep(-0.5, 5);
+  assert.equal(shots, 0);
+  keep(0.6, 40);
+  assert.equal(shots, 1);
+  keep(-0.5, 8);
+  t += 300;
+  keep(0.8, 8);
+  assert.equal(shots, 1);
+  keep(-0.5, 6);
+  keep(0.5, 6);
+  assert.equal(shots, 2);
 });
