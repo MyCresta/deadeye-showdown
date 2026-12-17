@@ -1,5 +1,6 @@
 export type GameMode = 'duel' | 'saloon';
 export type AimSource = 'webcam' | 'mouse';
+export type TrackingEngine = 'pose-arm' | 'finger-gun';
 export type FireMode = 'hand-silent' | 'mic-and-hand' | 'deadeye-hold';
 
 export interface AimCalibration {
@@ -45,12 +46,14 @@ export interface AimReticle {
 
 export interface HandTrackerState {
   source: AimSource;
+  engine: TrackingEngine;
   ready: boolean;
   cameraActive: boolean;
   handsDetected: number;
   reticles: AimReticle[];
   rawMirroredHands: Array<{
     handedness: 'Left' | 'Right';
+    kind: 'arm' | 'hand';
     landmarks: Array<{ x: number; y: number }>;
   }>;
   error: string | null;

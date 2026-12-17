@@ -114,37 +114,38 @@
             </div>
 
             <div class="setup-box">
-              <label class="box-label">2. AIM &amp; TRIGGER SETUP</label>
+              <label class="box-label">2. AIM &amp; TRACKER MODE</label>
               <div class="segmented" id="aim-toggle">
-                <button data-aim="webcam" class="seg-btn active">🖐️ Webcam Finger-Gun</button>
-                <button data-aim="mouse" class="seg-btn">🖱️ Mouse Aim</button>
+                <button data-aim="pose-arm" class="seg-btn active" title="Best for TVs &amp; distance — tracks your whole arm/wrist smoothly like Chop Fruity">📺 TV Arm Aim</button>
+                <button data-aim="finger-gun" class="seg-btn" title="Close-up 21-point finger-gun tracking (best within ~1.5m)">🖐️ Finger-Gun</button>
+                <button data-aim="mouse" class="seg-btn">🖱️ Mouse</button>
               </div>
               <div class="hw-row">
                 <button id="btn-enable-both" class="action-chip primary-chip">📷 Camera: Off</button>
                 <button id="btn-enable-mic" class="action-chip">🎙️ Mic: Off</button>
-                <button id="btn-calibrate-aim" class="action-chip cal-chip" title="Calibrate finger aim to your exact monitor & camera position">🎯 Calibrate Aim</button>
+                <button id="btn-calibrate-aim" class="action-chip cal-chip" title="Calibrate aim to your exact TV &amp; camera position (hold steady 1s on 2 targets)">🎯 Calibrate Aim</button>
                 <label class="dual-toggle">
                   <input id="chk-dual-wield" type="checkbox" checked />
                   <span>Dual Wield</span>
                 </label>
               </div>
               <div id="setup-hw-status" class="box-hint">
-                Camera above screen? Click <strong>🎯 Calibrate Aim</strong> (2 quick shots!) so the crosshair matches exactly where you point — with automatic distance scaling!
+                <strong>TV Arm Aim</strong> works from 1–4m away! Click <strong>🎯 Calibrate Aim</strong> and hold steady on 2 corners to match your TV!
               </div>
             </div>
 
             <div class="setup-box mic-test-box">
               <div class="mic-test-head">
-                <label class="box-label">3. FIRE TRIGGER (NO-MIC OFFICE MODES!)</label>
+                <label class="box-label">3. FIRE TRIGGER</label>
                 <span id="setup-pew-flash" class="pew-flash">💥 PEW DETECTED!</span>
               </div>
               <div class="segmented" id="fire-mode-toggle">
-                <button data-fire="hand-silent" class="seg-btn active" title="Flick finger-gun UP or drop thumb (No mic needed!)">🔫 Flick / Thumb</button>
-                <button data-fire="deadeye-hold" class="seg-btn" title="Hold steady on target for 0.36s to auto-fire + Flick/Thumb">🎯 Deadeye Hold</button>
-                <button data-fire="mic-and-hand" class="seg-btn" title="Yell PEW! into microphone + Flick/Thumb">🎙️ Mic "PEW!"</button>
+                <button data-fire="deadeye-hold" class="seg-btn active" title="Hold steady on target for 0.4s to lock &amp; shoot (Zero accidental shots!)">🎯 Deadeye Hold</button>
+                <button data-fire="mic-and-hand" class="seg-btn" title="Yell PEW! into microphone (zero accidental hand shots)">🎙️ Mic "PEW!"</button>
+                <button data-fire="hand-silent" class="seg-btn" title="Hold steady then do a crisp upward recoil flick (or thumb drop close-up)">🔫 Flick / Thumb</button>
               </div>
               <div id="fire-mode-hint" class="box-hint">
-                <strong>No Mic Needed!</strong> Aim at target, then do a crisp imaginary gun <strong>recoil flick UP</strong> (or drop your thumb) — locks your aim right before the flick!
+                <strong>Zero Accidental Shots!</strong> Point at any outlaw (or menu button) and hold steady for <strong>0.4s</strong> — the lock ring fills and fires automatically!
               </div>
               <div id="mic-meter-block" class="hidden" style="margin-top: 8px;">
                 <div class="vu-track large-vu">
@@ -183,7 +184,7 @@
           <div class="wanted-ribbon">🎯 ARCADE LIGHT-GUN CALIBRATION</div>
           <h2 id="cal-title" class="cal-title">AIM AT TARGET 1 (TOP-LEFT)</h2>
           <p id="cal-sub" class="cal-sub">
-            Stand at your play spot, point your finger-gun naturally at the pulsing bullseye, and <strong>flick your gun UP</strong> (or drop thumb / press Space / yell "PEW!").
+            Stand at your play spot, point naturally at the pulsing bullseye, and <strong>hold steady for 1 second</strong> until the green ring fills (or press Space).
           </p>
           <div id="cal-feedback" class="cal-feedback"></div>
           <div class="cal-actions">

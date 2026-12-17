@@ -2,7 +2,6 @@ import { HandTracker } from './handTracker';
 import { MicPewTrigger } from './micTrigger';
 import { WesternSoundFx } from './soundFx';
 import {
-  type AimSource,
   type FireMode,
   type GameMode,
   type ShotEvent,
@@ -117,18 +116,21 @@ class DeadeyeShowdownApp {
     { uid: -1, sec: 0, cooldown: 0 },
   ];
 
-  // 2-Point Arcade Light-Gun Calibration State
+  // 2-Point Hold-Steady Light-Gun Calibration State (zero accidental bounce!)
   private calActive = false;
   private calStep: 1 | 2 = 1;
   private calPoint1: { rawX: number; rawY: number; palmSize: number } | null = null;
+  private calSteadySec = 0;
+  private calCooldownSec = 0;
+  private calAnchorRaw: { x: number; y: number } | null = null;
   private readonly calTargets = [
-    { x: 0.18, y: 0.20, label: 'AIM AT TARGET 1 (TOP-LEFT)' },
-    { x: 0.82, y: 0.80, label: 'AIM AT TARGET 2 (BOTTOM-RIGHT)' },
+    { x: 0.18, y: 0.20, label: 'POINT AT TARGET 1 (TOP-LEFT)' },
+    { x: 0.82, y: 0.80, label: 'POINT AT TARGET 2 (BOTTOM-RIGHT)' },
   ];
 
   // Game State
   private mode: GameMode = 'duel';
-  private fireMode: FireMode = 'hand-silent';
+  private fireMode: FireMode = 'deadeye-hold';
   private phase: AppPhase = 'menu';
   private score = 0;
   private bestBounty = 0;
@@ -173,16 +175,17 @@ class DeadeyeShowdownApp {
     const useMic = this.fireMode === 'mic-and-hand';
     this.micMeterBlock.classList.toggle('hidden', !useMic);
     this.micHud.classList.toggle('hidden', !useMic && !this.mic.getState().active);
+    this.hands.setGesturesEnabled(this.fireMode === 'hand-silent' && !this.calActive);
 
-    if (this.fireMode === 'hand-silent') {
+    if (this.fireMode === 'deadeye-hold') {
       this.fireModeHint.innerHTML =
-        '<strong>No Mic Needed!</strong> Aim at target, then do a crisp imaginary gun <strong>recoil flick UP</strong> (or drop your thumb) — locks your aim right before the flick!';
-    } else if (this.fireMode === 'deadeye-hold') {
+        '<strong>Zero Accidental Shots!</strong> Point at an outlaw (or button) and hold steady for <strong>0.40s</strong> — flick/thumb auto-fire is OFF!';
+    } else if (this.fireMode === 'mic-and-hand') {
       this.fireModeHint.innerHTML =
-        '<strong>Easiest Office Mode!</strong> Hold your crosshair steady on an outlaw (or menu button) for <strong>0.36s</strong> to auto-fire — Flick UP &amp; thumb drop also work!';
+        '<strong>Voice Trigger:</strong> Aim with your arm/hand and yell <strong>"PEW!"</strong> or <strong>"BANG!"</strong> into your mic (no accidental hand flicks!).';
     } else {
       this.fireModeHint.innerHTML =
-        '<strong>Voice + Hand:</strong> Yell <strong>"PEW!"</strong> or <strong>"BANG!"</strong> into your mic (plus Flick UP &amp; thumb drop work too!).';
+        '<strong>Flick / Thumb Mode:</strong> Hold steady on target briefly, then do a sharp upward <strong>recoil flick</strong> (or drop thumb in Finger-Gun mode).';
     }
   }
 
@@ -233,14 +236,21 @@ class DeadeyeShowdownApp {
     this.calActive = true;
     this.calStep = 1;
     this.calPoint1 = null;
-    this.updateCalibrationUI();
+    this.calSteadySec = 0;
+    this.calCooldownSec = 0.85;
+    this.calAnchorRaw = null;
+    this.hands.setGesturesEnabled(false); // Never allow phantom flicks to hijack calibration!
+    this.updateCalibrationUI('Point naturally at Target 1 and hold steady for 1 second...');
     this.calOverlay.classList.remove('hidden');
   }
 
   private closeCalibration(): void {
     this.calActive = false;
     this.calPoint1 = null;
+    this.calSteadySec = 0;
+    this.calAnchorRaw = null;
     this.calOverlay.classList.add('hidden');
+    this.hands.setGesturesEnabled(this.fireMode === 'hand-silent');
     this.syncHardwareButtons();
   }
 
@@ -253,23 +263,90 @@ class DeadeyeShowdownApp {
     this.calFeedback.textContent = feedback;
   }
 
-  private captureCalibrationShot(): void {
-    const reticles = this.hands.getState().reticles;
+  private updateCalibrationHold(dt: number, reticles: ReturnType<HandTracker['getState']>['reticles']): void {
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    this.reticleCtx.clearRect(0, 0, w, h);
+
+    if (this.calCooldownSec > 0) {
+      this.calCooldownSec = Math.max(0, this.calCooldownSec - dt);
+      this.calSteadySec = 0;
+      this.calAnchorRaw = null;
+      return;
+    }
+
     if (reticles.length === 0) {
-      this.sfx.playFoul();
-      this.calFeedback.textContent = 'No hand detected — hold your finger-gun up clearly in camera view!';
+      this.calSteadySec = 0;
+      this.calAnchorRaw = null;
+      this.calFeedback.textContent = 'Raise one arm clearly in camera view and point at the target...';
       return;
     }
 
     const r = reticles[0];
-    this.mic.suppressBriefly(320);
+    if (!this.calAnchorRaw) {
+      this.calAnchorRaw = { x: r.rawX, y: r.rawY };
+      this.calSteadySec = 0;
+    } else {
+      const drift = Math.hypot(r.rawX - this.calAnchorRaw.x, r.rawY - this.calAnchorRaw.y);
+      if (drift < 0.032) {
+        this.calSteadySec += dt;
+        // Gently track center of steady hold
+        this.calAnchorRaw.x += (r.rawX - this.calAnchorRaw.x) * 0.12;
+        this.calAnchorRaw.y += (r.rawY - this.calAnchorRaw.y) * 0.12;
+      } else {
+        this.calAnchorRaw = { x: r.rawX, y: r.rawY };
+        this.calSteadySec = Math.max(0, this.calSteadySec - dt * 2.5);
+      }
+    }
+
+    const HOLD_SEC = 1.1;
+    const pct = Math.min(1, this.calSteadySec / HOLD_SEC);
+    const t = this.calTargets[this.calStep - 1];
+    const tx = t.x * w;
+    const ty = t.y * h;
+
+    // Draw crisp emerald steady-lock progress ring directly around the bullseye!
+    if (pct > 0.03) {
+      this.reticleCtx.save();
+      this.reticleCtx.strokeStyle = '#22c55e';
+      this.reticleCtx.lineWidth = 7;
+      this.reticleCtx.shadowColor = '#22c55e';
+      this.reticleCtx.shadowBlur = 16;
+      this.reticleCtx.beginPath();
+      this.reticleCtx.arc(tx, ty, 52, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * pct);
+      this.reticleCtx.stroke();
+      this.reticleCtx.restore();
+      this.calFeedback.textContent = `Hold steady... locking Target ${this.calStep} (${Math.round(pct * 100)}%)`;
+    } else {
+      this.calFeedback.textContent = `Point at Target ${this.calStep} and hold steady for 1 second (or press Space)`;
+    }
+
+    if (this.calSteadySec >= HOLD_SEC) {
+      this.captureCalibrationShot();
+    }
+  }
+
+  private captureCalibrationShot(): void {
+    if (this.calCooldownSec > 0) return;
+    const reticles = this.hands.getState().reticles;
+    if (reticles.length === 0) {
+      this.sfx.playFoul();
+      this.calFeedback.textContent = 'No arm/hand detected — hold your pointing hand clearly in view!';
+      return;
+    }
+
+    const r = reticles[0];
+    this.mic.suppressBriefly(600);
     this.sfx.playGunshot();
+    this.calSteadySec = 0;
+    this.calAnchorRaw = null;
 
     if (this.calStep === 1) {
       this.calPoint1 = { rawX: r.rawX, rawY: r.rawY, palmSize: r.palmSize };
       this.calStep = 2;
+      this.calCooldownSec = 1.15; // Give player clean time to move to Target 2!
       this.sfx.playHit(1);
-      this.updateCalibrationUI('✓ Target 1 locked! Now point at Bottom-Right & yell "PEW!"');
+      this.updateCalibrationUI('✓ Target 1 locked! Now point at Bottom-Right & hold steady...');
       return;
     }
 
@@ -282,14 +359,15 @@ class DeadeyeShowdownApp {
         this.sfx.playFoul();
         this.calStep = 1;
         this.calPoint1 = null;
-        this.updateCalibrationUI(res.error ?? 'Try again — shoot Top-Left then Bottom-Right!');
+        this.calCooldownSec = 1.15;
+        this.updateCalibrationUI(res.error ?? 'Try again — point at Top-Left, then Bottom-Right!');
         return;
       }
 
       this.sfx.playVictory();
       this.closeCalibration();
       this.setupHwStatus.textContent =
-        '🎯 Aim calibrated to your exact screen & camera angle (with live distance scaling)!';
+        '🎯 Aim calibrated to your exact TV & camera position (with live distance scaling)!';
       this.stage.spawnPopText(0.5, 0.45, '🎯 AIM CALIBRATED!', '#22c55e', 1.35);
     }
   }
@@ -302,8 +380,9 @@ class DeadeyeShowdownApp {
       return;
     }
     this.hands.setSource('webcam');
+    const curEng = this.hands.getEngine();
     document.querySelectorAll<HTMLButtonElement>('#aim-toggle .seg-btn').forEach((b) => {
-      b.classList.toggle('active', b.dataset.aim === 'webcam');
+      b.classList.toggle('active', b.dataset.aim === curEng);
     });
     this.syncSetupVisibility();
     this.btnEnableBoth.disabled = true;
@@ -356,16 +435,21 @@ class DeadeyeShowdownApp {
       });
     });
 
-    // Aim source toggle
+    // Aim source & tracking engine toggle (TV Pose-Arm vs Close-Up Finger-Gun vs Mouse)
     document.querySelectorAll<HTMLButtonElement>('#aim-toggle .seg-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const src = btn.dataset.aim as AimSource;
-        this.hands.setSource(src);
+        const val = btn.dataset.aim;
         document.querySelectorAll('#aim-toggle .seg-btn').forEach((b) => b.classList.remove('active'));
         btn.classList.add('active');
-        if (src === 'mouse') {
+        if (val === 'mouse') {
+          this.hands.setSource('mouse');
           this.hands.stopWebcam();
           this.pipPlaceholder.classList.remove('hidden');
+        } else {
+          this.hands.setSource('webcam');
+          void this.hands.setEngine(val === 'finger-gun' ? 'finger-gun' : 'pose-arm').then(() => {
+            this.syncHardwareButtons();
+          });
         }
         this.syncSetupVisibility();
       });
@@ -849,30 +933,52 @@ class DeadeyeShowdownApp {
     this.pipDot.classList.toggle('warn', hState.cameraActive && hState.handsDetected === 0);
     this.dualBadge.classList.toggle('hidden', hState.handsDetected < 2);
 
+    const ARM_EDGES: Array<[number, number]> = [
+      [0, 1],
+      [1, 2],
+      [2, 3],
+      [2, 4],
+      [3, 4],
+    ];
+
     hState.rawMirroredHands.forEach((hand, idx) => {
       const col = idx === 1 ? '#38bdf8' : '#facc15';
       this.handCtx.strokeStyle = col;
-      this.handCtx.lineWidth = 2.5;
-      for (const [a, b] of HAND_CONNECTIONS) {
+      this.handCtx.lineWidth = hand.kind === 'arm' ? 3.2 : 2.5;
+      const edges = hand.kind === 'arm' ? ARM_EDGES : HAND_CONNECTIONS;
+      for (const [a, b] of edges) {
         const pa = hand.landmarks[a];
         const pb = hand.landmarks[b];
+        if (!pa || !pb) continue;
         this.handCtx.beginPath();
         this.handCtx.moveTo(pa.x * w, pa.y * h);
         this.handCtx.lineTo(pb.x * w, pb.y * h);
         this.handCtx.stroke();
       }
-      // Highlight index fingertip (aim point) & thumb tip (hammer)
-      const tip = hand.landmarks[8];
-      const thumb = hand.landmarks[4];
-      this.handCtx.fillStyle = '#ef4444';
-      this.handCtx.beginPath();
-      this.handCtx.arc(tip.x * w, tip.y * h, 6, 0, Math.PI * 2);
-      this.handCtx.fill();
-
-      this.handCtx.fillStyle = '#22c55e';
-      this.handCtx.beginPath();
-      this.handCtx.arc(thumb.x * w, thumb.y * h, 4.5, 0, Math.PI * 2);
-      this.handCtx.fill();
+      if (hand.kind === 'arm') {
+        const tip = hand.landmarks[3] ?? hand.landmarks[2];
+        if (tip) {
+          this.handCtx.fillStyle = '#ef4444';
+          this.handCtx.beginPath();
+          this.handCtx.arc(tip.x * w, tip.y * h, 6, 0, Math.PI * 2);
+          this.handCtx.fill();
+        }
+      } else {
+        const tip = hand.landmarks[8];
+        const thumb = hand.landmarks[4];
+        if (tip) {
+          this.handCtx.fillStyle = '#ef4444';
+          this.handCtx.beginPath();
+          this.handCtx.arc(tip.x * w, tip.y * h, 6, 0, Math.PI * 2);
+          this.handCtx.fill();
+        }
+        if (thumb) {
+          this.handCtx.fillStyle = '#22c55e';
+          this.handCtx.beginPath();
+          this.handCtx.arc(thumb.x * w, thumb.y * h, 4.5, 0, Math.PI * 2);
+          this.handCtx.fill();
+        }
+      }
     });
   }
 
@@ -899,7 +1005,7 @@ class DeadeyeShowdownApp {
 
       const inModal = this.phase === 'menu' || this.phase === 'gameover';
       if (this.calActive) {
-        this.clearMenuReticles();
+        this.updateCalibrationHold(dt, handState.reticles);
       } else if (inModal) {
         this.updateMenuReticles(handState.reticles);
       } else {
@@ -928,27 +1034,26 @@ class DeadeyeShowdownApp {
         this.setupPewFlash.classList.remove('active');
       }
 
-      // Independent per-hand Silent Trigger (Recoil Flick-Up OR Relative Thumb-Hammer Drop!)
-      for (const r of handState.reticles) {
-        if (r.handTriggered) {
-          if (this.calActive) {
-            this.captureCalibrationShot();
-          } else if (inModal) {
-            this.sfx.playGunshot();
-            this.tryShootHoveredMenuButton(nowMs);
-          } else {
-            // Uses pre-gesture aim-locked fireX/fireY so flicking up never pulls your shot off target!
-            this.fireShot({
-              x: r.fireX,
-              y: r.fireY,
-              reticleId: r.id,
-              trigger: r.handTriggerKind ?? 'flick',
-            });
+      // Independent per-hand Flick/Thumb Trigger — ONLY active when fireMode === 'hand-silent' and NOT calibrating!
+      if (!this.calActive && this.fireMode === 'hand-silent') {
+        for (const r of handState.reticles) {
+          if (r.handTriggered) {
+            if (inModal) {
+              this.sfx.playGunshot();
+              this.tryShootHoveredMenuButton(nowMs);
+            } else {
+              this.fireShot({
+                x: r.fireX,
+                y: r.fireY,
+                reticleId: r.id,
+                trigger: r.handTriggerKind ?? 'flick',
+              });
+            }
           }
         }
       }
 
-      // Optional Deadeye Hold (Auto-Lock) mode: hold steady on target for 0.36s to auto-fire!
+      // Deadeye Hold (Auto-Lock) mode: hold steady on target for 0.40s to auto-fire (zero phantom shots!)
       if (!this.calActive && !inModal && this.fireMode === 'deadeye-hold') {
         this.updateDeadeyeHoldLocks(dt, handState.reticles);
       }
@@ -1070,7 +1175,7 @@ class DeadeyeShowdownApp {
     dt: number,
     reticles: ReturnType<HandTracker['getState']>['reticles']
   ): void {
-    const HOLD_TIME = 0.36;
+    const HOLD_TIME = 0.40;
 
     for (const r of reticles) {
       const slot = this.targetDwell[r.id];
