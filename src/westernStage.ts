@@ -174,9 +174,12 @@ export class WesternStageRenderer {
   }
 
   public resize = (): void => {
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const w = window.innerWidth;
-    const h = window.innerHeight;
+    const w = Math.max(1, window.innerWidth);
+    const h = Math.max(1, window.innerHeight);
+    const rawDpr = Math.min(window.devicePixelRatio || 1, 2);
+    const maxPixels = 1920 * 1080;
+    const pixels = w * h * rawDpr * rawDpr;
+    const dpr = pixels <= maxPixels ? rawDpr : Math.max(0.5, rawDpr * Math.sqrt(maxPixels / pixels));
     this.canvas.width = Math.floor(w * dpr);
     this.canvas.height = Math.floor(h * dpr);
     this.canvas.style.width = `${w}px`;

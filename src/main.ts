@@ -187,9 +187,12 @@ class DeadeyeShowdownApp {
   }
 
   private resizeReticleOverlay(): void {
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const w = window.innerWidth;
-    const h = window.innerHeight;
+    const w = Math.max(1, window.innerWidth);
+    const h = Math.max(1, window.innerHeight);
+    const rawDpr = Math.min(window.devicePixelRatio || 1, 2);
+    const maxPixels = 1920 * 1080;
+    const pixels = w * h * rawDpr * rawDpr;
+    const dpr = pixels <= maxPixels ? rawDpr : Math.max(0.5, rawDpr * Math.sqrt(maxPixels / pixels));
     this.reticleOverlay.width = Math.floor(w * dpr);
     this.reticleOverlay.height = Math.floor(h * dpr);
     this.reticleOverlay.style.width = `${w}px`;
