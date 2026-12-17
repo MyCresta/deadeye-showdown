@@ -894,6 +894,23 @@ export class WesternStageRenderer {
     ctx.arc(0, 0, baseR, 0, Math.PI * 2);
     ctx.stroke();
 
+    // Deadeye Auto-Lock hold-to-fire progress arc!
+    if (reticle.lockProgress > 0.02) {
+      ctx.strokeStyle = '#22c55e';
+      ctx.shadowColor = '#22c55e';
+      ctx.shadowBlur = 12;
+      ctx.lineWidth = 5.5;
+      ctx.beginPath();
+      ctx.arc(
+        0,
+        0,
+        baseR + 7,
+        -Math.PI / 2,
+        -Math.PI / 2 + Math.PI * 2 * Math.min(1, reticle.lockProgress)
+      );
+      ctx.stroke();
+    }
+
     // Inner precision crosshair ticks
     ctx.shadowBlur = 0;
     ctx.beginPath();

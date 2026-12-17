@@ -3,6 +3,7 @@ import { MicPewTrigger } from './micTrigger';
 import { WesternSoundFx } from './soundFx';
 import {
   type AimSource,
+  type FireMode,
   type GameMode,
   type ShotEvent,
 } from './types';
@@ -100,9 +101,21 @@ class DeadeyeShowdownApp {
   private readonly calTargetNum = document.getElementById('cal-target-num')!;
   private readonly calTitle = document.getElementById('cal-title')!;
   private readonly calFeedback = document.getElementById('cal-feedback')!;
+  private readonly fireModeHint = document.getElementById('fire-mode-hint')!;
+  private readonly micMeterBlock = document.getElementById('mic-meter-block')!;
 
   private hoveredMenuBtn: HTMLButtonElement | null = null;
   private lastMenuShootMs = 0;
+  private menuDwellSec = 0;
+
+  // Deadeye Auto-Lock dwell timers per reticle slot (0, 1)
+  private targetDwell: [
+    { uid: number; sec: number; cooldown: number },
+    { uid: number; sec: number; cooldown: number },
+  ] = [
+    { uid: -1, sec: 0, cooldown: 0 },
+    { uid: -1, sec: 0, cooldown: 0 },
+  ];
 
   // 2-Point Arcade Light-Gun Calibration State
   private calActive = false;
@@ -115,6 +128,7 @@ class DeadeyeShowdownApp {
 
   // Game State
   private mode: GameMode = 'duel';
+  private fireMode: FireMode = 'hand-silent';
   private phase: AppPhase = 'menu';
   private score = 0;
   private bestBounty = 0;
@@ -146,9 +160,30 @@ class DeadeyeShowdownApp {
     this.resizeReticleOverlay();
     window.addEventListener('resize', () => this.resizeReticleOverlay());
     this.syncSetupVisibility();
+    this.syncFireModeUI();
     this.syncHardwareButtons();
 
     requestAnimationFrame(this.loop);
+  }
+
+  private syncFireModeUI(): void {
+    document.querySelectorAll<HTMLButtonElement>('#fire-mode-toggle .seg-btn').forEach((b) => {
+      b.classList.toggle('active', b.dataset.fire === this.fireMode);
+    });
+    const useMic = this.fireMode === 'mic-and-hand';
+    this.micMeterBlock.classList.toggle('hidden', !useMic);
+    this.micHud.classList.toggle('hidden', !useMic && !this.mic.getState().active);
+
+    if (this.fireMode === 'hand-silent') {
+      this.fireModeHint.innerHTML =
+        '<strong>No Mic Needed!</strong> Aim at target, then do a crisp imaginary gun <strong>recoil flick UP</strong> (or drop your thumb) — locks your aim right before the flick!';
+    } else if (this.fireMode === 'deadeye-hold') {
+      this.fireModeHint.innerHTML =
+        '<strong>Easiest Office Mode!</strong> Hold your crosshair steady on an outlaw (or menu button) for <strong>0.36s</strong> to auto-fire — Flick UP &amp; thumb drop also work!';
+    } else {
+      this.fireModeHint.innerHTML =
+        '<strong>Voice + Hand:</strong> Yell <strong>"PEW!"</strong> or <strong>"BANG!"</strong> into your mic (plus Flick UP &amp; thumb drop work too!).';
+    }
   }
 
   private resizeReticleOverlay(): void {
@@ -289,6 +324,10 @@ class DeadeyeShowdownApp {
     this.btnEnableMic.textContent = 'Starting Mic...';
     const ok = await this.mic.start();
     this.btnEnableMic.disabled = false;
+    if (ok) {
+      this.fireMode = 'mic-and-hand';
+      this.syncFireModeUI();
+    }
     this.syncHardwareButtons();
     this.setupHwStatus.textContent = ok
       ? 'Mic live! Test yelling "PEW!" or aim at DRAW! START SHOWDOWN and yell "PEW!"'
@@ -326,6 +365,18 @@ class DeadeyeShowdownApp {
           this.pipPlaceholder.classList.remove('hidden');
         }
         this.syncSetupVisibility();
+      });
+    });
+
+    // Fire trigger mode toggle (Silent Hand Flick/Thumb vs Deadeye Hold vs Mic PEW!)
+    document.querySelectorAll<HTMLButtonElement>('#fire-mode-toggle .seg-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.fireMode = btn.dataset.fire as FireMode;
+        if (this.fireMode !== 'mic-and-hand' && this.mic.getState().active) {
+          this.mic.stop();
+        }
+        this.syncFireModeUI();
+        this.syncHardwareButtons();
       });
     });
 
@@ -446,7 +497,8 @@ class DeadeyeShowdownApp {
         return;
       }
     }
-    if (!this.mic.getState().active && this.hands.getSource() === 'webcam') {
+    // Only auto-start microphone when Mic "PEW!" mode is selected (keeps silent office modes quiet!)
+    if (this.fireMode === 'mic-and-hand' && !this.mic.getState().active && this.hands.getSource() === 'webcam') {
       await this.mic.start();
       this.syncHardwareButtons();
     }
@@ -873,18 +925,29 @@ class DeadeyeShowdownApp {
         this.setupPewFlash.classList.remove('active');
       }
 
-      // Independent per-hand Thumb-Hammer trigger (works in calibration, menus, AND gameplay!)
+      // Independent per-hand Silent Trigger (Recoil Flick-Up OR Relative Thumb-Hammer Drop!)
       for (const r of handState.reticles) {
-        if (r.thumbTriggered) {
+        if (r.handTriggered) {
           if (this.calActive) {
             this.captureCalibrationShot();
           } else if (inModal) {
             this.sfx.playGunshot();
             this.tryShootHoveredMenuButton(nowMs);
           } else {
-            this.fireShot({ x: r.x, y: r.y, reticleId: r.id, trigger: 'thumb' });
+            // Uses pre-gesture aim-locked fireX/fireY so flicking up never pulls your shot off target!
+            this.fireShot({
+              x: r.fireX,
+              y: r.fireY,
+              reticleId: r.id,
+              trigger: r.handTriggerKind ?? 'flick',
+            });
           }
         }
+      }
+
+      // Optional Deadeye Hold (Auto-Lock) mode: hold steady on target for 0.36s to auto-fire!
+      if (!this.calActive && !inModal && this.fireMode === 'deadeye-hold') {
+        this.updateDeadeyeHoldLocks(dt, handState.reticles);
       }
 
       // Update active gameplay phase (paused while calibrating!)
@@ -977,6 +1040,76 @@ class DeadeyeShowdownApp {
       this.hoveredMenuBtn?.classList.remove('aim-targeted');
       this.hoveredMenuBtn = matchedBtn;
       this.hoveredMenuBtn?.classList.add('aim-targeted');
+      this.menuDwellSec = 0;
+    } else if (matchedBtn && this.fireMode === 'deadeye-hold') {
+      // In Deadeye Hold mode, holding finger-gun on a menu button for 0.65s clicks it hands-free!
+      this.menuDwellSec += 1 / 60;
+      const pct = Math.min(1, this.menuDwellSec / 0.65);
+      const r0 = reticles[0];
+      if (r0) {
+        this.reticleCtx.save();
+        this.reticleCtx.strokeStyle = '#22c55e';
+        this.reticleCtx.lineWidth = 5;
+        this.reticleCtx.beginPath();
+        this.reticleCtx.arc(r0.x * w, r0.y * h, 28, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * pct);
+        this.reticleCtx.stroke();
+        this.reticleCtx.restore();
+      }
+      if (this.menuDwellSec >= 0.65) {
+        this.menuDwellSec = 0;
+        this.sfx.playGunshot();
+        this.tryShootHoveredMenuButton(performance.now());
+      }
+    }
+  }
+
+  private updateDeadeyeHoldLocks(
+    dt: number,
+    reticles: ReturnType<HandTracker['getState']>['reticles']
+  ): void {
+    const HOLD_TIME = 0.36;
+
+    for (const r of reticles) {
+      const slot = this.targetDwell[r.id];
+      if (!slot) continue;
+      slot.cooldown = Math.max(0, slot.cooldown - dt);
+      r.lockProgress = 0;
+      if (slot.cooldown > 0) continue;
+
+      // Only auto-lock onto ACTIVE shootable outlaws ("FIRE!!") or bonus bottles — NEVER innocents or waiting outlaws!
+      let hit: ActiveTarget | null = null;
+      let bestDist = Infinity;
+      for (const t of this.targets) {
+        if (t.kind === 'innocent') continue;
+        if (t.state !== 'fire_ready') continue;
+        const dx = (r.x - t.x) / (t.radiusX * 1.25);
+        const dy = (r.y - t.y) / (t.radiusY * 1.18);
+        const d = Math.hypot(dx, dy);
+        if (d <= 1.0 && d < bestDist) {
+          bestDist = d;
+          hit = t;
+        }
+      }
+
+      if (hit) {
+        if (slot.uid === hit.uid) {
+          slot.sec += dt;
+        } else {
+          slot.uid = hit.uid;
+          slot.sec = dt;
+        }
+        r.lockProgress = Math.min(1, slot.sec / HOLD_TIME);
+        if (slot.sec >= HOLD_TIME) {
+          slot.sec = 0;
+          slot.uid = -1;
+          slot.cooldown = 0.25;
+          r.lockProgress = 0;
+          this.fireShot({ x: r.x, y: r.y, reticleId: r.id, trigger: 'hold' });
+        }
+      } else {
+        slot.uid = -1;
+        slot.sec = Math.max(0, slot.sec - dt * 2.5);
+      }
     }
   }
 

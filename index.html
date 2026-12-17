@@ -98,7 +98,7 @@
           <div class="wanted-ribbon">★ WANTED: FASTEST FINGER IN THE WEST ★</div>
           <h1 class="game-title">DEADEYE SHOWDOWN</h1>
           <p class="game-subtitle">
-            Aim with your <strong>finger-gun</strong> (1 or 2 hands!) and yell <strong>"PEW!"</strong> into your mic to blast outlaws before they draw!
+            Aim with your <strong>finger-gun</strong> (1 or 2 hands!) — fire silently with a <strong>recoil flick UP</strong>, <strong>thumb drop</strong>, <strong>Deadeye hold</strong>, or yell <strong>"PEW!"</strong>
           </p>
 
           <div class="setup-grid">
@@ -135,17 +135,27 @@
 
             <div class="setup-box mic-test-box">
               <div class="mic-test-head">
-                <label class="box-label">3. LIVE "PEW!" MIC TEST</label>
+                <label class="box-label">3. FIRE TRIGGER (NO-MIC OFFICE MODES!)</label>
                 <span id="setup-pew-flash" class="pew-flash">💥 PEW DETECTED!</span>
               </div>
-              <div class="vu-track large-vu">
-                <div id="setup-vu-fill" class="vu-fill"></div>
-                <div id="setup-vu-threshold" class="vu-threshold"></div>
+              <div class="segmented" id="fire-mode-toggle">
+                <button data-fire="hand-silent" class="seg-btn active" title="Flick finger-gun UP or drop thumb (No mic needed!)">🔫 Flick / Thumb</button>
+                <button data-fire="deadeye-hold" class="seg-btn" title="Hold steady on target for 0.36s to auto-fire + Flick/Thumb">🎯 Deadeye Hold</button>
+                <button data-fire="mic-and-hand" class="seg-btn" title="Yell PEW! into microphone + Flick/Thumb">🎙️ Mic "PEW!"</button>
               </div>
-              <div class="mic-slider-row">
-                <span>Mic Sensitivity</span>
-                <input id="mic-sens-setup" type="range" min="15" max="95" value="62" />
-                <span id="setup-sens-val">62%</span>
+              <div id="fire-mode-hint" class="box-hint">
+                <strong>No Mic Needed!</strong> Aim at target, then do a crisp imaginary gun <strong>recoil flick UP</strong> (or drop your thumb) — locks your aim right before the flick!
+              </div>
+              <div id="mic-meter-block" class="hidden" style="margin-top: 8px;">
+                <div class="vu-track large-vu">
+                  <div id="setup-vu-fill" class="vu-fill"></div>
+                  <div id="setup-vu-threshold" class="vu-threshold"></div>
+                </div>
+                <div class="mic-slider-row">
+                  <span>Mic Sensitivity</span>
+                  <input id="mic-sens-setup" type="range" min="15" max="95" value="62" />
+                  <span id="setup-sens-val">62%</span>
+                </div>
               </div>
             </div>
           </div>
@@ -173,7 +183,7 @@
           <div class="wanted-ribbon">🎯 ARCADE LIGHT-GUN CALIBRATION</div>
           <h2 id="cal-title" class="cal-title">AIM AT TARGET 1 (TOP-LEFT)</h2>
           <p id="cal-sub" class="cal-sub">
-            Stand at your play spot, point your finger-gun naturally at the pulsing bullseye, and yell <strong>"PEW!"</strong> (or drop your thumb / press Space).
+            Stand at your play spot, point your finger-gun naturally at the pulsing bullseye, and <strong>flick your gun UP</strong> (or drop thumb / press Space / yell "PEW!").
           </p>
           <div id="cal-feedback" class="cal-feedback"></div>
           <div class="cal-actions">

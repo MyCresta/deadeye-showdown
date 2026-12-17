@@ -1,6 +1,6 @@
 export type GameMode = 'duel' | 'saloon';
 export type AimSource = 'webcam' | 'mouse';
-export type FireMode = 'mic-and-thumb' | 'mic-only' | 'thumb-or-click';
+export type FireMode = 'hand-silent' | 'mic-and-hand' | 'deadeye-hold';
 
 export interface AimCalibration {
   calibrated: boolean;
@@ -32,8 +32,15 @@ export interface AimReticle {
   isFingerGun: boolean;
   /** Visual recoil kick 0..1 */
   recoil: number;
-  /** True on the exact frame thumb-hammer snapped down */
-  thumbTriggered: boolean;
+  /** True on the exact frame thumb-hammer OR recoil-flick triggered */
+  handTriggered: boolean;
+  /** Which hand gesture fired this frame */
+  handTriggerKind: 'thumb' | 'flick' | null;
+  /** Pre-gesture aim-locked screen coordinate (right before recoil flick / thumb drop!) */
+  fireX: number;
+  fireY: number;
+  /** Optional 0..1 progress ring for Deadeye Auto-Lock hold mode */
+  lockProgress: number;
 }
 
 export interface HandTrackerState {
@@ -66,5 +73,5 @@ export interface ShotEvent {
   x: number; // 0..1 screen coords
   y: number; // 0..1 screen coords
   reticleId: number;
-  trigger: 'mic' | 'thumb' | 'click';
+  trigger: 'mic' | 'thumb' | 'flick' | 'hold' | 'click';
 }

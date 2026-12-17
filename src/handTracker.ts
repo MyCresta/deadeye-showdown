@@ -25,6 +25,14 @@ function defaultCalibration(): AimCalibration {
   };
 }
 
+interface AimSample {
+  x: number;
+  y: number;
+  rawY: number;
+  thumbRatio: number;
+  t: number;
+}
+
 interface SmoothedHandSlot {
   active: boolean;
   lastSeenMs: number;
@@ -36,10 +44,10 @@ interface SmoothedHandSlot {
   handedness: 'Left' | 'Right';
   armed: boolean;
   isFingerGun: boolean;
-  thumbCocked: boolean;
-  thumbCockTimeMs: number;
-  lastThumbFireMs: number;
+  lastHandFireMs: number;
   recoil: number;
+  /** Rolling 280ms history for recoil-flick detection, relative thumb drop, & pre-flick aim lock! */
+  history: AimSample[];
 }
 
 export class HandTracker {
@@ -186,10 +194,9 @@ export class HandTracker {
       handedness,
       armed: false,
       isFingerGun: false,
-      thumbCocked: false,
-      thumbCockTimeMs: 0,
-      lastThumbFireMs: 0,
+      lastHandFireMs: 0,
       recoil: 0,
+      history: [],
     };
   }
 
@@ -371,7 +378,11 @@ export class HandTracker {
           armed: true,
           isFingerGun: true,
           recoil: this.mouseRecoil,
-          thumbTriggered: false,
+          handTriggered: false,
+          handTriggerKind: null,
+          fireX: this.mousePos.x,
+          fireY: this.mousePos.y,
+          lockProgress: 0,
         },
       ];
       return this.state;
@@ -390,7 +401,13 @@ export class HandTracker {
     }
 
     const videoTime = this.videoEl.currentTime;
-    const triggeredFlags: [boolean, boolean] = [false, false];
+    const triggerInfo: [
+      { kind: 'thumb' | 'flick' | null; fireX: number; fireY: number },
+      { kind: 'thumb' | 'flick' | null; fireX: number; fireY: number },
+    ] = [
+      { kind: null, fireX: this.slots[0].x, fireY: this.slots[0].y },
+      { kind: null, fireX: this.slots[1].x, fireY: this.slots[1].y },
+    ];
 
     if (videoTime !== this.lastVideoTime) {
       this.lastVideoTime = videoTime;
@@ -425,23 +442,23 @@ export class HandTracker {
           this.state.rawMirroredHands.push({ handedness: userHand, landmarks: mirrored });
 
           const fired = this.updateSlotFromLandmarks(this.slots[slotIdx], lms, userHand, dt, nowMs);
-          triggeredFlags[slotIdx] = fired;
+          triggerInfo[slotIdx] = fired;
         }
 
         for (let s = 0; s < 2; s++) {
           // 240ms dropout grace so brief motion-blur or low-cam flicker doesn't kill your crosshair!
           if (!seenSlots.has(s) && nowMs - this.slots[s].lastSeenMs > 240) {
             this.slots[s].active = false;
-            this.slots[s].thumbCocked = false;
+            this.slots[s].history = [];
           }
         }
 
         if (detectedCount === 0) {
           this.state.statusText = 'Raise your finger-gun into camera view!';
         } else if (detectedCount === 2) {
-          this.state.statusText = 'DUAL WIELD ACTIVE! Aim both hands & yell PEW!';
+          this.state.statusText = 'DUAL WIELD! Flick UP, drop thumb, or yell PEW!';
         } else {
-          this.state.statusText = 'Finger-gun locked! Aim & yell PEW! (or drop thumb)';
+          this.state.statusText = 'Locked! Flick finger-gun UP or drop thumb to fire!';
         }
       } catch (err) {
         this.consecutiveErrors += 1;
@@ -456,6 +473,7 @@ export class HandTracker {
     for (let s = 0; s < 2; s++) {
       const slot = this.slots[s];
       if (!slot.active) continue;
+      const trig = triggerInfo[s];
       reticles.push({
         id: s,
         handedness: slot.handedness,
@@ -467,7 +485,11 @@ export class HandTracker {
         armed: slot.armed,
         isFingerGun: slot.isFingerGun,
         recoil: slot.recoil,
-        thumbTriggered: triggeredFlags[s],
+        handTriggered: trig.kind !== null,
+        handTriggerKind: trig.kind,
+        fireX: trig.kind ? trig.fireX : slot.x,
+        fireY: trig.kind ? trig.fireY : slot.y,
+        lockProgress: 0,
       });
     }
     this.state.reticles = reticles;
@@ -480,7 +502,7 @@ export class HandTracker {
     handedness: 'Left' | 'Right',
     dt: number,
     nowMs: number
-  ): boolean {
+  ): { kind: 'thumb' | 'flick' | null; fireX: number; fireY: number } {
     const wrist = lms[0];
     const thumbTip = lms[4];
     const indexMcp = lms[5];
@@ -512,7 +534,7 @@ export class HandTracker {
     const rawAimY = tipMy + (tipMy - mcpMy) * 0.18;
 
     if (!Number.isFinite(rawAimX) || !Number.isFinite(rawAimY) || !Number.isFinite(rawPalmScale)) {
-      return false;
+      return { kind: null, fireX: slot.x, fireY: slot.y };
     }
 
     // Smooth palm size slowly (0.45s time constant) so slight wrist rotation doesn't wobble aim,
@@ -530,7 +552,6 @@ export class HandTracker {
     }
 
     // Pinhole-camera distance compensation:
-    // Both camera-to-screen offset (centerRaw - 0.5) and monitor angular span scale linearly with 1/Z (∝ palmSize)!
     const cal = this.calibration;
     const distScale = cal.autoDistance
       ? clamp(slot.palmSize / Math.max(0.04, cal.refPalmSize), 0.62, 1.58)
@@ -548,8 +569,8 @@ export class HandTracker {
       slot.x = targetX;
       slot.y = targetY;
       slot.active = true;
+      slot.history = [];
     } else {
-      // Adaptive smoothing: ultra-steady when holding target, snappy on quick flicks!
       const dist = Math.hypot(targetX - slot.x, targetY - slot.y);
       const speed = dist / Math.max(dt, 0.008);
       const cutoff = 8.5 + Math.min(32, speed * 14);
@@ -570,26 +591,69 @@ export class HandTracker {
     slot.armed = indexExt || dist2d(indexMcp, indexTip) > palmSize * 0.45;
     slot.isFingerGun = indexExt && (ringCurled || pinkyCurled);
 
-    // Thumb-hammer drop detection (optional silent trigger: thumb up -> snap down!)
+    // Record rolling 280ms history for reliable silent gestures + pre-flick aim-lock!
     const thumbRatio = dist2d(thumbTip, indexMcp) / palmSize;
-    let thumbFired = false;
-
-    if (thumbRatio > 0.72) {
-      slot.thumbCocked = true;
-      slot.thumbCockTimeMs = nowMs;
-    } else if (
-      slot.thumbCocked &&
-      thumbRatio < 0.53 &&
-      slot.armed &&
-      nowMs - slot.lastThumbFireMs > 280 &&
-      nowMs - slot.thumbCockTimeMs < 1500
-    ) {
-      slot.thumbCocked = false;
-      slot.lastThumbFireMs = nowMs;
-      thumbFired = true;
+    slot.history.push({ x: slot.x, y: slot.y, rawY: rawAimY, thumbRatio, t: nowMs });
+    while (slot.history.length > 0 && nowMs - slot.history[0].t > 280) {
+      slot.history.shift();
     }
 
-    return thumbFired;
+    // Helper: fetch the locked aim point ~105ms BEFORE the trigger motion started
+    // so flicking your gun upward or dropping your thumb NEVER pulls your shot off target!
+    const getPreGestureAim = (lookbackMs: number) => {
+      const targetT = nowMs - lookbackMs;
+      let best = slot.history[0];
+      let bestDiff = Infinity;
+      for (const s of slot.history) {
+        const diff = Math.abs(s.t - targetT);
+        if (diff < bestDiff) {
+          bestDiff = diff;
+          best = s;
+        }
+      }
+      return best ? { x: best.x, y: best.y } : { x: slot.x, y: slot.y };
+    };
+
+    const cooldownOk = nowMs - slot.lastHandFireMs > 340;
+    if (cooldownOk && slot.armed && slot.history.length >= 4) {
+      // 1. RELATIVE THUMB-HAMMER DROP (works at any angle / distance!)
+      let maxThumb = 0;
+      for (const s of slot.history) {
+        if (nowMs - s.t <= 170 && s.thumbRatio > maxThumb) maxThumb = s.thumbRatio;
+      }
+      if (maxThumb - thumbRatio > 0.145 && thumbRatio < 0.62) {
+        slot.lastHandFireMs = nowMs;
+        const locked = getPreGestureAim(85);
+        return { kind: 'thumb', fireX: locked.x, fireY: locked.y };
+      }
+
+      // 2. RECOIL FLICK-UP ("POW!" upward finger-gun kick — ultra-reliable on laptop cams!)
+      // Find sample ~95ms ago
+      let prevSample: AimSample | null = null;
+      for (const s of slot.history) {
+        const age = nowMs - s.t;
+        if (age >= 55 && age <= 145) {
+          prevSample = s;
+          break;
+        }
+      }
+      if (prevSample) {
+        const dtSec = Math.max(0.04, (nowMs - prevSample.t) / 1000);
+        const dyScreen = slot.y - prevSample.y; // negative = flicked UP!
+        const dxScreen = slot.x - prevSample.x;
+        const vyUp = -dyScreen / dtSec;
+        const vxAbs = Math.abs(dxScreen) / dtSec;
+
+        // Sharp upward kick where vertical kick strongly dominates horizontal travel
+        if (dyScreen < -0.055 && vyUp > 0.95 && vyUp > vxAbs * 1.45) {
+          slot.lastHandFireMs = nowMs;
+          const locked = getPreGestureAim(115);
+          return { kind: 'flick', fireX: locked.x, fireY: locked.y };
+        }
+      }
+    }
+
+    return { kind: null, fireX: slot.x, fireY: slot.y };
   }
 }
 
