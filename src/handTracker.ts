@@ -11,6 +11,8 @@ import {
   type HandTrackerState,
   type TrackingEngine,
 } from './types';
+import { PlayerLock, inFrame, visible } from './playerLock';
+import { GestureTrigger } from './gestureTrigger';
 
 const AIM_CAL_KEYS: Record<TrackingEngine, string> = {
   'pose-arm': 'deadeye_aim_cal_pose_v2',
@@ -54,15 +56,6 @@ function defaultCalibration(engine: TrackingEngine): AimCalibration {
   };
 }
 
-interface AimSample {
-  x: number;
-  y: number;
-  rawX: number;
-  rawY: number;
-  thumbRatio: number;
-  t: number;
-}
-
 interface SmoothedHandSlot {
   active: boolean;
   lastSeenMs: number;
@@ -72,18 +65,15 @@ interface SmoothedHandSlot {
   rawY: number;
   palmSize: number;
   handedness: 'Left' | 'Right';
-  armed: boolean;
   isFingerGun: boolean;
-  lastHandFireMs: number;
-  thumbDropConfirm: number;
   recoil: number;
-  /** Rolling 320ms history for stillness-verified flicks & pre-gesture aim lock */
-  history: AimSample[];
+  trigger: GestureTrigger;
 }
 
 export class HandTracker {
   private handLandmarker: HandLandmarker | null = null;
   private poseLandmarker: PoseLandmarker | null = null;
+  private readonly player = new PlayerLock();
   private videoEl: HTMLVideoElement | null = null;
   private stream: MediaStream | null = null;
   private initializing = false;
@@ -98,7 +88,7 @@ export class HandTracker {
 
   private source: AimSource = 'webcam';
   private engine: TrackingEngine = 'pose-arm'; // Default to rock-solid TV / Living-Room Arm Aim!
-  private dualWieldEnabled = true;
+  private dualWieldEnabled = false;
   private gesturesEnabled = false; // Strictly disabled in Deadeye Hold & during Calibration!
   private calibration: AimCalibration = this.loadSavedCalibration('pose-arm');
 
@@ -163,13 +153,13 @@ export class HandTracker {
 
   public async setEngine(engine: TrackingEngine): Promise<void> {
     if (this.engine === engine) return;
+    this.player.reset();
     this.engine = engine;
     this.state.engine = engine;
     this.calibration = this.loadSavedCalibration(engine);
     this.slots[0].active = false;
     this.slots[1].active = false;
-    this.slots[0].history = [];
-    this.slots[1].history = [];
+    for (const slot of this.slots) slot.trigger.reset();
     if (this.state.cameraActive) {
       await this.ensureModelLoaded();
     }
@@ -177,10 +167,7 @@ export class HandTracker {
 
   public setGesturesEnabled(enabled: boolean): void {
     this.gesturesEnabled = enabled;
-    if (!enabled) {
-      this.slots[0].thumbDropConfirm = 0;
-      this.slots[1].thumbDropConfirm = 0;
-    }
+    for (const slot of this.slots) slot.trigger.reset();
   }
 
   /**
@@ -226,7 +213,7 @@ export class HandTracker {
       halfSpanX,
       halfSpanY,
       refPalmSize,
-      autoDistance: true,
+      autoDistance: false,
     };
 
     try {
@@ -256,12 +243,9 @@ export class HandTracker {
       rawY: 0.56,
       palmSize: 0.2,
       handedness,
-      armed: false,
       isFingerGun: false,
-      lastHandFireMs: 0,
-      thumbDropConfirm: 0,
       recoil: 0,
-      history: [],
+      trigger: new GestureTrigger(),
     };
   }
 
@@ -289,6 +273,7 @@ export class HandTracker {
 
   public setDualWield(enabled: boolean): void {
     this.dualWieldEnabled = enabled;
+    for (const slot of this.slots) slot.trigger.reset();
   }
 
   public isDualWield(): boolean {
@@ -342,10 +327,10 @@ export class HandTracker {
               delegate,
             },
             runningMode: 'VIDEO',
-            numPoses: 1,
-            minPoseDetectionConfidence: 0.30,
-            minPosePresenceConfidence: 0.30,
-            minTrackingConfidence: 0.30,
+            numPoses: 2,
+            minPoseDetectionConfidence: 0.32,
+            minPosePresenceConfidence: 0.45,
+            minTrackingConfidence: 0.45,
           });
         };
         if (forceCpu || isFirefox) {
@@ -375,9 +360,9 @@ export class HandTracker {
             },
             runningMode: 'VIDEO',
             numHands: 2,
-            minHandDetectionConfidence: 0.30,
-            minHandPresenceConfidence: 0.30,
-            minTrackingConfidence: 0.28,
+            minHandDetectionConfidence: 0.35,
+            minHandPresenceConfidence: 0.45,
+            minTrackingConfidence: 0.45,
           });
         };
         if (forceCpu || isFirefox) {
@@ -419,9 +404,9 @@ export class HandTracker {
 
       const stream = await navigator.mediaDevices.getUserMedia({
         video: {
-          width: { ideal: this.engine === 'pose-arm' ? 640 : 960 },
-          height: { ideal: this.engine === 'pose-arm' ? 360 : 540 },
-          frameRate: { ideal: 60 },
+          width: { ideal: 960 },
+          height: { ideal: 540 },
+          frameRate: { ideal: 30 },
           facingMode: 'user',
         },
         audio: false,
@@ -433,6 +418,9 @@ export class HandTracker {
       videoEl.muted = true;
       await videoEl.play();
 
+      // Keep the preview and normalized overlay in the same camera coordinates.
+      videoEl.parentElement!.style.aspectRatio = `${videoEl.videoWidth} / ${videoEl.videoHeight}`;
+
       this.startVideoFramePump(videoEl);
       this.state.cameraActive = true;
       await this.ensureModelLoaded();
@@ -442,8 +430,8 @@ export class HandTracker {
           : 'Finger-gun tracker live! Hold up 1 or 2 hands.';
       return true;
     } catch (err) {
+      this.stopWebcam();
       const msg = err instanceof Error ? err.message : String(err);
-      this.state.cameraActive = false;
       this.state.error = msg;
       this.state.statusText = `Camera unavailable: ${msg}`;
       return false;
@@ -452,7 +440,10 @@ export class HandTracker {
 
   private startVideoFramePump(videoEl: HTMLVideoElement): void {
     this.stopVideoFramePump();
-    this.hasNewVideoFrame = true;
+    this.player.reset();
+    this.lastVideoTime = -1;
+    this.lastInferMs = 0;
+    this.hasNewVideoFrame = false;
     const vAny = videoEl as HTMLVideoElement & {
       requestVideoFrameCallback?: (cb: () => void) => number;
     };
@@ -494,6 +485,7 @@ export class HandTracker {
       this.videoEl.srcObject = null;
     }
     this.state.cameraActive = false;
+    this.state.reticles = [];
     this.state.handsDetected = 0;
     this.state.rawMirroredHands = [];
     this.slots[0].active = false;
@@ -554,12 +546,14 @@ export class HandTracker {
 
     const usesVfc = this.vfcHandle !== null;
     const shouldInfer = usesVfc
-      ? this.hasNewVideoFrame || nowMs - this.lastInferMs >= 45
-      : videoTime !== this.lastVideoTime || nowMs - this.lastInferMs >= 33;
+      ? this.hasNewVideoFrame
+      : videoTime !== this.lastVideoTime;
 
     if (shouldInfer) {
       this.hasNewVideoFrame = false;
       this.lastVideoTime = videoTime;
+      // Filters and velocities run on camera time, independent of display refresh.
+      const frameDt = Math.min(0.15, (nowMs - this.lastInferMs) / 1000);
       this.lastInferMs = nowMs;
       const ts = Math.max(this.lastDetectTs + 1, Math.floor(nowMs));
       this.lastDetectTs = ts;
@@ -569,11 +563,11 @@ export class HandTracker {
         if (this.engine === 'pose-arm' && this.poseLandmarker) {
           const res = this.poseLandmarker.detectForVideo(this.videoEl, ts);
           this.checkGpuSpeed(performance.now() - t0);
-          this.processPoseFrame(res.landmarks?.[0] ?? null, dt, nowMs, triggerInfo);
+          this.processPoseFrame(this.player.select(res.landmarks, nowMs), frameDt, nowMs, triggerInfo);
         } else if (this.handLandmarker) {
           const res = this.handLandmarker.detectForVideo(this.videoEl, ts);
           this.checkGpuSpeed(performance.now() - t0);
-          this.processHandFrame(res.landmarks ?? [], res.handedness ?? [], dt, nowMs, triggerInfo);
+          this.processHandFrame(res.landmarks ?? [], res.handedness ?? [], frameDt, nowMs, triggerInfo);
         }
         this.consecutiveErrors = 0;
       } catch (err) {
@@ -585,10 +579,16 @@ export class HandTracker {
       }
     }
 
+    // Do not feed stale coordinates to the hold or gesture triggers.
     const reticles: AimReticle[] = [];
     for (let s = 0; s < 2; s++) {
       const slot = this.slots[s];
       if (!slot.active) continue;
+      if (nowMs - slot.lastSeenMs > 120 || slot.lastSeenMs < this.lastInferMs) {
+        slot.active = false;
+        slot.trigger.reset();
+        continue;
+      }
       const trig = triggerInfo[s];
       reticles.push({
         id: s,
@@ -598,15 +598,24 @@ export class HandTracker {
         rawX: slot.rawX,
         rawY: slot.rawY,
         palmSize: slot.palmSize,
-        armed: slot.armed,
+        armed: slot.trigger.progress === 1,
         isFingerGun: slot.isFingerGun,
         recoil: slot.recoil,
         handTriggered: this.gesturesEnabled && trig.kind !== null,
         handTriggerKind: this.gesturesEnabled ? trig.kind : null,
         fireX: trig.kind ? trig.fireX : slot.x,
         fireY: trig.kind ? trig.fireY : slot.y,
-        lockProgress: 0,
+        lockProgress: slot.trigger.progress,
       });
+    }
+    if (!reticles.length) {
+      this.state.handsDetected = 0;
+      this.state.rawMirroredHands = [];
+    }
+    if (this.gesturesEnabled && reticles.length) {
+      this.state.statusText = reticles.some((r) => r.armed)
+        ? this.engine === 'pose-arm' ? 'Ready! Flick up and back' : 'Ready! Drop thumb or flick up and back'
+        : 'Hold steady until the green ring fills';
     }
     this.state.reticles = reticles;
     return this.state;
@@ -680,37 +689,26 @@ export class HandTracker {
       // Determine which arms are lifted to aim (wrist above waist level)
       const candidates = arms
         .map((a) => {
-          const sh = lms[a.indices[0]];
-          const el = lms[a.indices[1]];
           const wr = lms[a.indices[2]];
-          const idx = lms[a.indices[3]];
-          const pnk = lms[a.indices[4]];
-          const vis = wr.visibility ?? 0.85;
-          const lifted = wr.y < shoulderAvgY + shWidth * 1.15;
-          return { ...a, sh, el, wr, idx, pnk, vis, lifted };
+          const aspect = this.videoEl!.videoWidth / this.videoEl!.videoHeight;
+          const lifted = wr.y < shoulderAvgY + shWidth * aspect;
+          return { ...a, wr, lifted };
         })
-        .filter((c) => c.vis > 0.25 && c.lifted && c.wr.x > -0.05 && c.wr.x < 1.05 && c.wr.y > -0.05 && c.wr.y < 1.05);
+        .filter((c) => c.lifted && visible(c.wr));
 
-      // In single-hand mode, pick whichever arm is raised highest!
+      // Keep using the selected arm until it drops out of the aiming zone.
       let activeCandidates = candidates;
       if (!this.dualWieldEnabled && candidates.length > 1) {
-        candidates.sort((a, b) => a.wr.y - b.wr.y);
-        activeCandidates = [candidates[0]];
+        const current = candidates.find((c) => this.slots[c.slotIdx].active);
+        activeCandidates = [current ?? candidates.sort((a, b) => a.wr.y - b.wr.y)[0]];
       }
 
       for (const c of activeCandidates) {
         seenSlots.add(c.slotIdx);
-        const idxVis = c.idx.visibility ?? 0;
-        let rawAimX: number;
-        let rawAimY: number;
-        if (idxVis > 0.25) {
-          rawAimX = 1 - (c.wr.x * 0.4 + c.idx.x * 0.6);
-          rawAimY = c.wr.y * 0.4 + c.idx.y * 0.6;
-        } else {
-          // Smooth forearm extrapolation when fingers are tiny at TV distance!
-          rawAimX = 1 - (c.wr.x + (c.wr.x - c.el.x) * 0.24);
-          rawAimY = c.wr.y + (c.wr.y - c.el.y) * 0.24;
-        }
+        // Use the same joint at every distance so a blurred finger cannot
+        // change the aim point or create a synthetic flick.
+        const rawAimX = 1 - c.wr.x;
+        const rawAimY = c.wr.y;
 
         this.state.rawMirroredHands.push({
           handedness: c.label,
@@ -733,20 +731,13 @@ export class HandTracker {
       }
     }
 
-    for (let s = 0; s < 2; s++) {
-      if (!seenSlots.has(s) && nowMs - this.slots[s].lastSeenMs > 260) {
-        this.slots[s].active = false;
-        this.slots[s].history = [];
-      }
-    }
-
     this.state.handsDetected = seenSlots.size;
     if (seenSlots.size === 0) {
       this.state.statusText = 'Step into view & raise an arm to aim at the screen!';
     } else if (seenSlots.size === 2) {
-      this.state.statusText = 'DUAL ARM AIM LOCKED! Hold on target to fire (or yell PEW!)';
+      this.state.statusText = 'Both arms tracked';
     } else {
-      this.state.statusText = 'TV Arm Aim locked! Hold steady on targets to shoot!';
+      this.state.statusText = 'Arm tracked';
     }
   }
 
@@ -761,14 +752,24 @@ export class HandTracker {
     ]
   ): void {
     const maxHands = this.dualWieldEnabled ? 2 : 1;
-    const detectedCount = Math.min(maxHands, allLandmarks.length);
+    const hands = allLandmarks
+      .map((lms, i) => ({ lms, label: allHandedness[i]?.[0]?.categoryName }))
+      .filter(({ lms }) => inFrame(lms[0]) && inFrame(lms[9]) && inFrame(lms[8]));
+    if (!this.dualWieldEnabled) {
+      const rank = (hand: typeof hands[number]) => {
+        const slot = this.slots[hand.label === 'Left' ? 0 : 1];
+        return slot.active ? -1 : Math.abs(hand.lms[9].x - 0.5);
+      };
+      hands.sort((a, b) => rank(a) - rank(b));
+    }
+    const detectedCount = Math.min(maxHands, hands.length);
     this.state.handsDetected = detectedCount;
     this.state.rawMirroredHands = [];
     const seenSlots = new Set<number>();
 
     for (let i = 0; i < detectedCount; i++) {
-      const lms = allLandmarks[i];
-      const rawLabel = allHandedness?.[i]?.[0]?.categoryName ?? (i === 0 ? 'Right' : 'Left');
+      const { lms, label } = hands[i];
+      const rawLabel = label ?? (i === 0 ? 'Right' : 'Left');
       const userHand: 'Left' | 'Right' = rawLabel === 'Left' ? 'Right' : 'Left';
 
       let slotIdx = userHand === 'Right' ? 0 : 1;
@@ -789,7 +790,9 @@ export class HandTracker {
       const pinkyMcp = lms[17];
       const pinkyTip = lms[20];
 
-      const d2 = (a: NormalizedLandmark, b: NormalizedLandmark) => Math.hypot(a.x - b.x, a.y - b.y);
+      const aspect = this.videoEl!.videoWidth / this.videoEl!.videoHeight;
+      const d2 = (a: NormalizedLandmark, b: NormalizedLandmark) =>
+        Math.hypot(a.x - b.x, (a.y - b.y) / aspect);
       const rawPalmScale = Math.max(0.035, d2(wrist, middleMcp), d2(indexMcp, pinkyMcp) * 1.18);
 
       const tipMx = 1 - indexTip.x;
@@ -820,13 +823,6 @@ export class HandTracker {
       );
     }
 
-    for (let s = 0; s < 2; s++) {
-      if (!seenSlots.has(s) && nowMs - this.slots[s].lastSeenMs > 240) {
-        this.slots[s].active = false;
-        this.slots[s].history = [];
-      }
-    }
-
     if (detectedCount === 0) {
       this.state.statusText = 'Raise your finger-gun into camera view!';
     } else if (detectedCount === 2) {
@@ -852,6 +848,7 @@ export class HandTracker {
       return { kind: null, fireX: slot.x, fireY: slot.y };
     }
 
+    if (nowMs - slot.lastSeenMs > 120) slot.active = false;
     if (!slot.active) {
       slot.palmSize = rawScale;
       slot.rawX = rawAimX;
@@ -864,9 +861,9 @@ export class HandTracker {
       slot.rawY += (rawAimY - slot.rawY) * rawAlpha;
     }
 
-    // Pinhole-camera distance compensation
+    // Manual calibration locks the range so turning a hand cannot rescale aim.
     const cal = this.calibration;
-    const distScale = cal.autoDistance
+    const distScale = !cal.calibrated && cal.autoDistance
       ? clamp(slot.palmSize / Math.max(0.04, cal.refPalmSize), 0.55, 1.7)
       : 1.0;
 
@@ -882,8 +879,7 @@ export class HandTracker {
       slot.x = targetX;
       slot.y = targetY;
       slot.active = true;
-      slot.history = [];
-      slot.thumbDropConfirm = 0;
+      slot.trigger.reset();
     } else {
       const dist = Math.hypot(targetX - slot.x, targetY - slot.y);
       const speed = dist / Math.max(dt, 0.008);
@@ -896,88 +892,17 @@ export class HandTracker {
 
     slot.handedness = handedness;
     slot.lastSeenMs = nowMs;
-    slot.armed = true;
     slot.isFingerGun = isFingerGun;
-
-    slot.history.push({ x: slot.x, y: slot.y, rawX: rawAimX, rawY: rawAimY, thumbRatio, t: nowMs });
-    while (slot.history.length > 0 && nowMs - slot.history[0].t > 320) {
-      slot.history.shift();
+    if (!this.gesturesEnabled || !isFingerGun) {
+      slot.trigger.reset();
+    } else {
+      const shot = slot.trigger.update(
+        { x: slot.x, y: slot.y, rawX: rawAimX, rawY: rawAimY, thumbRatio, time: nowMs },
+        slot.palmSize,
+        allowThumbHammer
+      );
+      if (shot) return shot;
     }
-
-    // Only run flick/thumb triggers when explicitly enabled (NEVER in Deadeye Hold or Calibration!)
-    if (!this.gesturesEnabled) {
-      return { kind: null, fireX: slot.x, fireY: slot.y };
-    }
-
-    const getPreGestureAim = (lookbackMs: number) => {
-      const targetT = nowMs - lookbackMs;
-      let best = slot.history[0];
-      let bestDiff = Infinity;
-      for (const s of slot.history) {
-        const diff = Math.abs(s.t - targetT);
-        if (diff < bestDiff) {
-          bestDiff = diff;
-          best = s;
-        }
-      }
-      return best ? { x: best.x, y: best.y } : { x: slot.x, y: slot.y };
-    };
-
-    const cooldownOk = nowMs - slot.lastHandFireMs > 480;
-    if (cooldownOk && slot.history.length >= 6) {
-      // 1. STRICT RELATIVE THUMB-HAMMER DROP (close-up Finger-Gun mode only, 2-frame confirm!)
-      if (allowThumbHammer) {
-        let maxThumb = 0;
-        for (const s of slot.history) {
-          if (nowMs - s.t <= 190 && s.thumbRatio > maxThumb) maxThumb = s.thumbRatio;
-        }
-        if (maxThumb - thumbRatio > 0.24 && thumbRatio < 0.56) {
-          slot.thumbDropConfirm += 1;
-          if (slot.thumbDropConfirm >= 2) {
-            slot.thumbDropConfirm = 0;
-            slot.lastHandFireMs = nowMs;
-            const locked = getPreGestureAim(95);
-            return { kind: 'thumb', fireX: locked.x, fireY: locked.y };
-          }
-        } else {
-          slot.thumbDropConfirm = 0;
-        }
-      }
-
-      // 2. STILLNESS-VERIFIED RECOIL FLICK-UP (raw camera units normalized by body/palm scale!)
-      // Check that the hand was steady 120ms–260ms ago so simply raising your arm to aim NEVER fires!
-      let preStart: AimSample | null = null;
-      let preEnd: AimSample | null = null;
-      for (const s of slot.history) {
-        const age = nowMs - s.t;
-        if (age >= 200 && age <= 300 && !preStart) preStart = s;
-        if (age >= 75 && age <= 135) preEnd = s;
-      }
-
-      if (preStart && preEnd) {
-        const scale = Math.max(0.06, slot.palmSize);
-        const preMove = Math.hypot(preEnd.rawX - preStart.rawX, preEnd.rawY - preStart.rawY);
-        const wasSteady = preMove < scale * 0.28;
-
-        const dtSec = Math.max(0.045, (nowMs - preEnd.t) / 1000);
-        const rawDy = rawAimY - preEnd.rawY; // negative = sharp upward kick!
-        const rawDx = Math.abs(rawAimX - preEnd.rawX);
-        const rawVyUp = -rawDy / dtSec;
-        const rawVx = rawDx / dtSec;
-
-        if (
-          wasSteady &&
-          rawDy < -scale * 0.30 &&
-          rawVyUp > scale * 2.4 &&
-          rawVyUp > rawVx * 2.0
-        ) {
-          slot.lastHandFireMs = nowMs;
-          const locked = getPreGestureAim(115);
-          return { kind: 'flick', fireX: locked.x, fireY: locked.y };
-        }
-      }
-    }
-
     return { kind: null, fireX: slot.x, fireY: slot.y };
   }
 }
