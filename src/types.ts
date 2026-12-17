@@ -2,12 +2,30 @@ export type GameMode = 'duel' | 'saloon';
 export type AimSource = 'webcam' | 'mouse';
 export type FireMode = 'mic-and-thumb' | 'mic-only' | 'thumb-or-click';
 
+export interface AimCalibration {
+  calibrated: boolean;
+  /** Mirrored raw hand coordinate (0..1) corresponding to screen center (0.5, 0.5) */
+  centerRawX: number;
+  centerRawY: number;
+  /** Half-width & half-height of screen in raw camera coords at refPalmSize */
+  halfSpanX: number;
+  halfSpanY: number;
+  /** Reference palm scale at calibration distance for pinhole Z-distance compensation */
+  refPalmSize: number;
+  /** Whether to dynamically compensate for stepping closer/farther */
+  autoDistance: boolean;
+}
+
 export interface AimReticle {
   id: number; // 0 = first hand (gold/red), 1 = second hand (cyan/gold)
   handedness: 'Left' | 'Right' | 'Mouse';
-  /** Normalized screen coordinates 0..1 */
+  /** Calibrated normalized screen coordinates 0..1 */
   x: number;
   y: number;
+  /** Raw mirrored aim point & palm scale (used during 2-point calibration) */
+  rawX: number;
+  rawY: number;
+  palmSize: number;
   /** True when hand is pointing / ready to shoot */
   armed: boolean;
   /** True when classic finger-gun gesture (index out, ring/pinky curled) */

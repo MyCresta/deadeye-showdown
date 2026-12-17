@@ -88,12 +88,30 @@ class DeadeyeShowdownApp {
 
   private readonly btnEnableBoth = document.getElementById('btn-enable-both') as HTMLButtonElement;
   private readonly btnEnableMic = document.getElementById('btn-enable-mic') as HTMLButtonElement;
+  private readonly btnCalibrateAim = document.getElementById('btn-calibrate-aim') as HTMLButtonElement;
+  private readonly btnCalHud = document.getElementById('btn-cal-hud') as HTMLButtonElement;
   private readonly btnCamHud = document.getElementById('btn-cam-hud') as HTMLButtonElement;
   private readonly btnMicHud = document.getElementById('btn-mic-hud') as HTMLButtonElement;
   private readonly btnMute = document.getElementById('btn-mute') as HTMLButtonElement;
   private readonly chkDual = document.getElementById('chk-dual-wield') as HTMLInputElement;
+
+  private readonly calOverlay = document.getElementById('cal-overlay')!;
+  private readonly calTarget = document.getElementById('cal-target')!;
+  private readonly calTargetNum = document.getElementById('cal-target-num')!;
+  private readonly calTitle = document.getElementById('cal-title')!;
+  private readonly calFeedback = document.getElementById('cal-feedback')!;
+
   private hoveredMenuBtn: HTMLButtonElement | null = null;
   private lastMenuShootMs = 0;
+
+  // 2-Point Arcade Light-Gun Calibration State
+  private calActive = false;
+  private calStep: 1 | 2 = 1;
+  private calPoint1: { rawX: number; rawY: number; palmSize: number } | null = null;
+  private readonly calTargets = [
+    { x: 0.18, y: 0.20, label: 'AIM AT TARGET 1 (TOP-LEFT)' },
+    { x: 0.82, y: 0.80, label: 'AIM AT TARGET 2 (BOTTOM-RIGHT)' },
+  ];
 
   // Game State
   private mode: GameMode = 'duel';
@@ -161,7 +179,81 @@ class DeadeyeShowdownApp {
     this.btnMicHud.classList.toggle('hw-off', !micOn);
     this.btnMicHud.title = micOn ? 'Mic ON — Click to Turn Off' : 'Mic OFF — Click to Turn On';
 
+    const cal = this.hands.getCalibration();
+    this.btnCalibrateAim.textContent = cal.calibrated ? '🎯 Aim Calibrated ✓' : '🎯 Calibrate Aim';
+    this.btnCalibrateAim.classList.toggle('calibrated', cal.calibrated);
+    this.btnCalHud.classList.toggle('hw-on', cal.calibrated);
+
     this.pipPlaceholder.classList.toggle('hidden', camOn);
+  }
+
+  private async startCalibration(): Promise<void> {
+    if (this.hands.getSource() !== 'webcam' || !this.hands.getState().cameraActive) {
+      await this.toggleCamera();
+      if (!this.hands.getState().cameraActive) return;
+    }
+    this.calActive = true;
+    this.calStep = 1;
+    this.calPoint1 = null;
+    this.updateCalibrationUI();
+    this.calOverlay.classList.remove('hidden');
+  }
+
+  private closeCalibration(): void {
+    this.calActive = false;
+    this.calPoint1 = null;
+    this.calOverlay.classList.add('hidden');
+    this.syncHardwareButtons();
+  }
+
+  private updateCalibrationUI(feedback = ''): void {
+    const t = this.calTargets[this.calStep - 1];
+    this.calTarget.style.left = `${t.x * 100}%`;
+    this.calTarget.style.top = `${t.y * 100}%`;
+    this.calTargetNum.textContent = String(this.calStep);
+    this.calTitle.textContent = t.label;
+    this.calFeedback.textContent = feedback;
+  }
+
+  private captureCalibrationShot(): void {
+    const reticles = this.hands.getState().reticles;
+    if (reticles.length === 0) {
+      this.sfx.playFoul();
+      this.calFeedback.textContent = 'No hand detected — hold your finger-gun up clearly in camera view!';
+      return;
+    }
+
+    const r = reticles[0];
+    this.mic.suppressBriefly(320);
+    this.sfx.playGunshot();
+
+    if (this.calStep === 1) {
+      this.calPoint1 = { rawX: r.rawX, rawY: r.rawY, palmSize: r.palmSize };
+      this.calStep = 2;
+      this.sfx.playHit(1);
+      this.updateCalibrationUI('✓ Target 1 locked! Now point at Bottom-Right & yell "PEW!"');
+      return;
+    }
+
+    if (this.calStep === 2 && this.calPoint1) {
+      const res = this.hands.applyTwoPointCalibration(
+        { ...this.calPoint1, screenX: this.calTargets[0].x, screenY: this.calTargets[0].y },
+        { rawX: r.rawX, rawY: r.rawY, palmSize: r.palmSize, screenX: this.calTargets[1].x, screenY: this.calTargets[1].y }
+      );
+      if (!res.ok) {
+        this.sfx.playFoul();
+        this.calStep = 1;
+        this.calPoint1 = null;
+        this.updateCalibrationUI(res.error ?? 'Try again — shoot Top-Left then Bottom-Right!');
+        return;
+      }
+
+      this.sfx.playVictory();
+      this.closeCalibration();
+      this.setupHwStatus.textContent =
+        '🎯 Aim calibrated to your exact screen & camera angle (with live distance scaling)!';
+      this.stage.spawnPopText(0.5, 0.45, '🎯 AIM CALIBRATED!', '#22c55e', 1.35);
+    }
   }
 
   private async toggleCamera(): Promise<void> {
@@ -257,6 +349,24 @@ class DeadeyeShowdownApp {
       void this.toggleMic();
     });
 
+    this.btnCalibrateAim.addEventListener('click', () => {
+      void this.startCalibration();
+    });
+
+    this.btnCalHud.addEventListener('click', () => {
+      void this.startCalibration();
+    });
+
+    document.getElementById('btn-cal-cancel')!.addEventListener('click', () => {
+      this.closeCalibration();
+    });
+
+    document.getElementById('btn-cal-reset')!.addEventListener('click', () => {
+      this.hands.resetCalibration();
+      this.closeCalibration();
+      this.setupHwStatus.textContent = 'Reset to default Camera-Above-Screen aim offset.';
+    });
+
     const syncSensitivity = (rawPct: number) => {
       const clamped = Math.max(15, Math.min(95, rawPct));
       this.mic.setSensitivity(clamped / 100);
@@ -299,16 +409,23 @@ class DeadeyeShowdownApp {
       this.fireShot({ x: nx, y: ny, reticleId: 0, trigger: 'click' });
     });
 
-    // Spacebar fires all active reticles (great keyboard backup!)
+    // Spacebar fires all active reticles (or captures calibration shot; Escape cancels calibration)
     window.addEventListener('keydown', (e) => {
+      if (e.code === 'Escape' && this.calActive) {
+        this.closeCalibration();
+        return;
+      }
       if (e.code === 'Space' && !e.repeat) {
+        e.preventDefault();
+        if (this.calActive) {
+          this.captureCalibrationShot();
+          return;
+        }
         if (this.phase === 'menu') {
-          e.preventDefault();
           void this.startMatch();
           return;
         }
         if (this.phase !== 'gameover') {
-          e.preventDefault();
           this.fireActiveReticles('click');
         }
       }
@@ -726,7 +843,9 @@ class DeadeyeShowdownApp {
       this.micStatusShort.textContent = micState.active ? 'LIVE' : 'Off';
 
       const inModal = this.phase === 'menu' || this.phase === 'gameover';
-      if (inModal) {
+      if (this.calActive) {
+        this.clearMenuReticles();
+      } else if (inModal) {
         this.updateMenuReticles(handState.reticles);
       } else {
         this.clearMenuReticles();
@@ -734,7 +853,9 @@ class DeadeyeShowdownApp {
 
       if (micState.triggeredThisFrame) {
         this.micFlashTimer = 0.28;
-        if (inModal) {
+        if (this.calActive) {
+          this.captureCalibrationShot();
+        } else if (inModal) {
           this.mic.suppressBriefly(320);
           this.sfx.playGunshot();
           this.tryShootHoveredMenuButton(nowMs);
@@ -752,10 +873,12 @@ class DeadeyeShowdownApp {
         this.setupPewFlash.classList.remove('active');
       }
 
-      // Independent per-hand Thumb-Hammer trigger (works in-game AND to shoot menu buttons!)
+      // Independent per-hand Thumb-Hammer trigger (works in calibration, menus, AND gameplay!)
       for (const r of handState.reticles) {
         if (r.thumbTriggered) {
-          if (inModal) {
+          if (this.calActive) {
+            this.captureCalibrationShot();
+          } else if (inModal) {
             this.sfx.playGunshot();
             this.tryShootHoveredMenuButton(nowMs);
           } else {
@@ -764,8 +887,10 @@ class DeadeyeShowdownApp {
         }
       }
 
-      // Update active gameplay phase
-      this.updateGameplay(dt);
+      // Update active gameplay phase (paused while calibrating!)
+      if (!this.calActive) {
+        this.updateGameplay(dt);
+      }
 
       // Render stage & PiP hand skeleton
       this.stage.render(dt, this.mode, this.targets, handState.reticles);

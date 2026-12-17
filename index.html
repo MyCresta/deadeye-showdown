@@ -42,6 +42,7 @@
 
         <div class="hud-right">
           <div id="hud-lives" class="lives-pill" title="Sheriff Stars">⭐⭐⭐</div>
+          <button id="btn-cal-hud" class="icon-btn" title="2-Shot Light-Gun Aim Calibration">🎯</button>
           <button id="btn-cam-hud" class="icon-btn" title="Toggle Camera Tracking On/Off">📷</button>
           <button id="btn-mic-hud" class="icon-btn" title="Toggle Mic PEW Trigger On/Off">🎙️</button>
           <button id="btn-mute" class="icon-btn" title="Toggle Sound">🔊</button>
@@ -121,13 +122,14 @@
               <div class="hw-row">
                 <button id="btn-enable-both" class="action-chip primary-chip">📷 Camera: Off</button>
                 <button id="btn-enable-mic" class="action-chip">🎙️ Mic: Off</button>
+                <button id="btn-calibrate-aim" class="action-chip cal-chip" title="Calibrate finger aim to your exact monitor & camera position">🎯 Calibrate Aim</button>
                 <label class="dual-toggle">
                   <input id="chk-dual-wield" type="checkbox" checked />
-                  <span>Dual Wield (2 Hands)</span>
+                  <span>Dual Wield</span>
                 </label>
               </div>
               <div id="setup-hw-status" class="box-hint">
-                Hands-free tip: Aim your finger-gun at any menu button and yell "PEW!" (or drop thumb) to shoot &amp; click it from across the room!
+                Camera above screen? Click <strong>🎯 Calibrate Aim</strong> (2 quick shots!) so the crosshair matches exactly where you point — with automatic distance scaling!
               </div>
             </div>
 
@@ -154,6 +156,29 @@
 
           <div class="record-line">
             High Bounty: <strong id="setup-best-score">$0</strong> • Fastest Draw: <strong id="setup-best-draw">--</strong>
+          </div>
+        </div>
+      </div>
+
+      <!-- 2-Shot Light-Gun Calibration Overlay -->
+      <div id="cal-overlay" class="cal-overlay hidden">
+        <div id="cal-target" class="cal-target">
+          <div class="cal-ring outer"></div>
+          <div class="cal-ring inner"></div>
+          <div class="cal-dot"></div>
+          <span id="cal-target-num" class="cal-target-num">1</span>
+        </div>
+
+        <div class="cal-card">
+          <div class="wanted-ribbon">🎯 ARCADE LIGHT-GUN CALIBRATION</div>
+          <h2 id="cal-title" class="cal-title">AIM AT TARGET 1 (TOP-LEFT)</h2>
+          <p id="cal-sub" class="cal-sub">
+            Stand at your play spot, point your finger-gun naturally at the pulsing bullseye, and yell <strong>"PEW!"</strong> (or drop your thumb / press Space).
+          </p>
+          <div id="cal-feedback" class="cal-feedback"></div>
+          <div class="cal-actions">
+            <button id="btn-cal-reset" class="action-chip">Reset Default</button>
+            <button id="btn-cal-cancel" class="action-chip">Cancel (Esc)</button>
           </div>
         </div>
       </div>

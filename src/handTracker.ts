@@ -3,12 +3,35 @@ import {
   HandLandmarker,
   type NormalizedLandmark,
 } from '@mediapipe/tasks-vision';
-import { type AimReticle, type AimSource, type HandTrackerState } from './types';
+import {
+  type AimCalibration,
+  type AimReticle,
+  type AimSource,
+  type HandTrackerState,
+} from './types';
+
+const AIM_CAL_KEY = 'deadeye_aim_cal_v1';
+
+// Default calibration assumes a typical webcam mounted ABOVE the monitor bezel
+function defaultCalibration(): AimCalibration {
+  return {
+    calibrated: false,
+    centerRawX: 0.5,
+    centerRawY: 0.59,
+    halfSpanX: 0.34,
+    halfSpanY: 0.27,
+    refPalmSize: 0.145,
+    autoDistance: true,
+  };
+}
 
 interface SmoothedHandSlot {
   active: boolean;
   x: number;
   y: number;
+  rawX: number;
+  rawY: number;
+  palmSize: number;
   handedness: 'Left' | 'Right';
   armed: boolean;
   isFingerGun: boolean;
@@ -30,6 +53,7 @@ export class HandTracker {
 
   private source: AimSource = 'webcam';
   private dualWieldEnabled = true;
+  private calibration: AimCalibration = this.loadSavedCalibration();
 
   private mousePos = { x: 0.5, y: 0.5 };
   private mouseRecoil = 0;
@@ -50,11 +74,113 @@ export class HandTracker {
     statusText: 'Ready to enable webcam hand tracker',
   };
 
+  private loadSavedCalibration(): AimCalibration {
+    try {
+      const raw = localStorage.getItem(AIM_CAL_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<AimCalibration>;
+        if (
+          typeof parsed.centerRawX === 'number' &&
+          typeof parsed.centerRawY === 'number' &&
+          typeof parsed.halfSpanX === 'number' &&
+          typeof parsed.halfSpanY === 'number' &&
+          typeof parsed.refPalmSize === 'number' &&
+          parsed.halfSpanX > 0.05 &&
+          parsed.halfSpanY > 0.05
+        ) {
+          return {
+            calibrated: Boolean(parsed.calibrated),
+            centerRawX: parsed.centerRawX,
+            centerRawY: parsed.centerRawY,
+            halfSpanX: parsed.halfSpanX,
+            halfSpanY: parsed.halfSpanY,
+            refPalmSize: parsed.refPalmSize,
+            autoDistance: parsed.autoDistance ?? true,
+          };
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return defaultCalibration();
+  }
+
+  public getCalibration(): AimCalibration {
+    return { ...this.calibration };
+  }
+
+  /**
+   * Solve exact pinhole-camera screen mapping from 2 real shots:
+   *   p1 aimed at screen (t1x, t1y), p2 aimed at screen (t2x, t2y).
+   * Handles camera mounted above/below/offset from monitor AND distance Z!
+   */
+  public applyTwoPointCalibration(
+    p1: { rawX: number; rawY: number; palmSize: number; screenX: number; screenY: number },
+    p2: { rawX: number; rawY: number; palmSize: number; screenX: number; screenY: number }
+  ): { ok: boolean; error?: string } {
+    const dRawX = p2.rawX - p1.rawX;
+    const dRawY = p2.rawY - p1.rawY;
+    const dScrX = p2.screenX - p1.screenX;
+    const dScrY = p2.screenY - p1.screenY;
+
+    if (Math.abs(dRawX) < 0.06 || Math.abs(dRawY) < 0.05) {
+      return {
+        ok: false,
+        error: 'Both shots were too close together — aim clearly at each corner target!',
+      };
+    }
+
+    // Solve linear mapping: screen = 0.5 + (raw - centerRaw) / (2 * halfSpan)
+    const fullSpanX = dRawX / dScrX;
+    const fullSpanY = dRawY / dScrY;
+    if (fullSpanX <= 0.08 || fullSpanY <= 0.08) {
+      return {
+        ok: false,
+        error: 'Aimed in reversed order — shoot Top-Left first, then Bottom-Right!',
+      };
+    }
+
+    const halfSpanX = clamp(fullSpanX * 0.5, 0.08, 0.65);
+    const halfSpanY = clamp(fullSpanY * 0.5, 0.06, 0.55);
+    const centerRawX = p1.rawX + (0.5 - p1.screenX) * fullSpanX;
+    const centerRawY = p1.rawY + (0.5 - p1.screenY) * fullSpanY;
+    const refPalmSize = clamp((p1.palmSize + p2.palmSize) * 0.5, 0.04, 0.38);
+
+    this.calibration = {
+      calibrated: true,
+      centerRawX: clamp(centerRawX, 0.15, 0.85),
+      centerRawY: clamp(centerRawY, 0.15, 0.9),
+      halfSpanX,
+      halfSpanY,
+      refPalmSize,
+      autoDistance: true,
+    };
+
+    try {
+      localStorage.setItem(AIM_CAL_KEY, JSON.stringify(this.calibration));
+    } catch {
+      // ignore storage errors
+    }
+    return { ok: true };
+  }
+
+  public resetCalibration(): void {
+    this.calibration = defaultCalibration();
+    try {
+      localStorage.removeItem(AIM_CAL_KEY);
+    } catch {
+      // ignore
+    }
+  }
+
   private createSlot(handedness: 'Left' | 'Right'): SmoothedHandSlot {
     return {
       active: false,
       x: 0.5,
       y: 0.5,
+      rawX: 0.5,
+      rawY: 0.58,
+      palmSize: 0.145,
       handedness,
       armed: false,
       isFingerGun: false,
@@ -236,6 +362,9 @@ export class HandTracker {
           handedness: 'Mouse',
           x: this.mousePos.x,
           y: this.mousePos.y,
+          rawX: this.mousePos.x,
+          rawY: this.mousePos.y,
+          palmSize: 0.15,
           armed: true,
           isFingerGun: true,
           recoil: this.mouseRecoil,
@@ -328,6 +457,9 @@ export class HandTracker {
         handedness: slot.handedness,
         x: slot.x,
         y: slot.y,
+        rawX: slot.rawX,
+        rawY: slot.rawY,
+        palmSize: slot.palmSize,
         armed: slot.armed,
         isFingerGun: slot.isFingerGun,
         recoil: slot.recoil,
@@ -356,22 +488,57 @@ export class HandTracker {
     const pinkyMcp = lms[17];
     const pinkyTip = lms[20];
 
-    // Mirrored index fingertip + slight directional pointing lead from knuckle -> tip
+    const dist2d = (a: NormalizedLandmark, b: NormalizedLandmark) =>
+      Math.hypot(a.x - b.x, a.y - b.y);
+
+    // Rotation-resistant palm scale proxy for distance Z estimation (max of height & width)
+    const rawPalmScale = Math.max(
+      0.035,
+      dist2d(wrist, middleMcp),
+      dist2d(indexMcp, pinkyMcp) * 1.18
+    );
+
+    // Mirrored index fingertip + gentle directional lead from knuckle -> tip
     const tipMx = 1 - indexTip.x;
     const tipMy = indexTip.y;
     const mcpMx = 1 - indexMcp.x;
     const mcpMy = indexMcp.y;
 
-    const leadX = tipMx + (tipMx - mcpMx) * 0.28;
-    const leadY = tipMy + (tipMy - mcpMy) * 0.24;
+    const rawAimX = tipMx + (tipMx - mcpMx) * 0.22;
+    const rawAimY = tipMy + (tipMy - mcpMy) * 0.18;
 
-    // Remap comfortable inner camera zone [0.11..0.89] x [0.10..0.88] -> full screen [0..1]
-    const targetX = clamp((leadX - 0.11) / 0.78, 0.02, 0.98);
-    const targetY = clamp((leadY - 0.10) / 0.78, 0.03, 0.97);
-
-    if (!Number.isFinite(targetX) || !Number.isFinite(targetY)) {
+    if (!Number.isFinite(rawAimX) || !Number.isFinite(rawAimY) || !Number.isFinite(rawPalmScale)) {
       return false;
     }
+
+    // Smooth palm size slowly (0.45s time constant) so slight wrist rotation doesn't wobble aim,
+    // while stepping closer/farther adapts cleanly via pinhole camera geometry!
+    if (!slot.active) {
+      slot.palmSize = rawPalmScale;
+      slot.rawX = rawAimX;
+      slot.rawY = rawAimY;
+    } else {
+      const palmAlpha = 1 - Math.exp(-2.4 * Math.max(dt, 0.008));
+      slot.palmSize += (rawPalmScale - slot.palmSize) * palmAlpha;
+      const rawAlpha = 1 - Math.exp(-16 * Math.max(dt, 0.008));
+      slot.rawX += (rawAimX - slot.rawX) * rawAlpha;
+      slot.rawY += (rawAimY - slot.rawY) * rawAlpha;
+    }
+
+    // Pinhole-camera distance compensation:
+    // Both camera-to-screen offset (centerRaw - 0.5) and monitor angular span scale linearly with 1/Z (∝ palmSize)!
+    const cal = this.calibration;
+    const distScale = cal.autoDistance
+      ? clamp(slot.palmSize / Math.max(0.04, cal.refPalmSize), 0.62, 1.58)
+      : 1.0;
+
+    const effCenterX = 0.5 + (cal.centerRawX - 0.5) * distScale;
+    const effCenterY = 0.5 + (cal.centerRawY - 0.5) * distScale;
+    const effHalfSpanX = Math.max(0.06, cal.halfSpanX * distScale);
+    const effHalfSpanY = Math.max(0.05, cal.halfSpanY * distScale);
+
+    const targetX = clamp(0.5 + (rawAimX - effCenterX) / (2 * effHalfSpanX), 0.015, 0.985);
+    const targetY = clamp(0.5 + (rawAimY - effCenterY) / (2 * effHalfSpanY), 0.02, 0.98);
 
     if (!slot.active) {
       slot.x = targetX;
@@ -390,9 +557,6 @@ export class HandTracker {
     slot.handedness = handedness;
 
     // Finger-gun gesture check
-    const dist2d = (a: NormalizedLandmark, b: NormalizedLandmark) =>
-      Math.hypot(a.x - b.x, a.y - b.y);
-
     const palmSize = Math.max(0.04, dist2d(wrist, middleMcp));
     const indexExt = dist2d(wrist, indexTip) > dist2d(wrist, indexPip) * 1.06;
     const ringCurled = dist2d(wrist, ringTip) < dist2d(wrist, ringMcp) * 1.38;
