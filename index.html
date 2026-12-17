@@ -10,6 +10,8 @@
     <div id="app">
       <!-- Fullscreen Stylized Wild West Canvas -->
       <canvas id="game-canvas"></canvas>
+      <!-- Top-most Crosshair Overlay so you can shoot Menu & Game-Over buttons hands-free! -->
+      <canvas id="reticle-overlay"></canvas>
 
       <!-- Top Western HUD -->
       <header id="hud-top" class="hidden">
@@ -40,6 +42,8 @@
 
         <div class="hud-right">
           <div id="hud-lives" class="lives-pill" title="Sheriff Stars">⭐⭐⭐</div>
+          <button id="btn-cam-hud" class="icon-btn" title="Toggle Camera Tracking On/Off">📷</button>
+          <button id="btn-mic-hud" class="icon-btn" title="Toggle Mic PEW Trigger On/Off">🎙️</button>
           <button id="btn-mute" class="icon-btn" title="Toggle Sound">🔊</button>
           <button id="btn-menu" class="icon-btn" title="Return to Saloon Menu">⚙️</button>
         </div>
@@ -115,15 +119,15 @@
                 <button data-aim="mouse" class="seg-btn">🖱️ Mouse Aim</button>
               </div>
               <div class="hw-row">
-                <button id="btn-enable-both" class="action-chip primary-chip">📷 + 🎙️ Enable Camera &amp; Mic</button>
-                <button id="btn-enable-mic" class="action-chip">🎙️ Mic Only</button>
+                <button id="btn-enable-both" class="action-chip primary-chip">📷 Camera: Off</button>
+                <button id="btn-enable-mic" class="action-chip">🎙️ Mic: Off</button>
                 <label class="dual-toggle">
                   <input id="chk-dual-wield" type="checkbox" checked />
                   <span>Dual Wield (2 Hands)</span>
                 </label>
               </div>
               <div id="setup-hw-status" class="box-hint">
-                Tip: Headphones prevent speaker gunshots from echoing into your mic. You can also drop your thumb like a hammer or press Space/Click!
+                Hands-free tip: Aim your finger-gun at any menu button and yell "PEW!" (or drop thumb) to shoot &amp; click it from across the room!
               </div>
             </div>
 

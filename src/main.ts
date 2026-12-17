@@ -30,6 +30,8 @@ const HAND_CONNECTIONS: Array<[number, number]> = [
 
 class DeadeyeShowdownApp {
   private readonly canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
+  private readonly reticleOverlay = document.getElementById('reticle-overlay') as HTMLCanvasElement;
+  private readonly reticleCtx = this.reticleOverlay.getContext('2d')!;
   private readonly stage: WesternStageRenderer;
   private readonly hands = new HandTracker();
   private readonly mic = new MicPewTrigger();
@@ -86,8 +88,12 @@ class DeadeyeShowdownApp {
 
   private readonly btnEnableBoth = document.getElementById('btn-enable-both') as HTMLButtonElement;
   private readonly btnEnableMic = document.getElementById('btn-enable-mic') as HTMLButtonElement;
+  private readonly btnCamHud = document.getElementById('btn-cam-hud') as HTMLButtonElement;
+  private readonly btnMicHud = document.getElementById('btn-mic-hud') as HTMLButtonElement;
   private readonly btnMute = document.getElementById('btn-mute') as HTMLButtonElement;
   private readonly chkDual = document.getElementById('chk-dual-wield') as HTMLInputElement;
+  private hoveredMenuBtn: HTMLButtonElement | null = null;
+  private lastMenuShootMs = 0;
 
   // Game State
   private mode: GameMode = 'duel';
@@ -119,9 +125,82 @@ class DeadeyeShowdownApp {
 
     this.refreshRecords();
     this.bindUI();
+    this.resizeReticleOverlay();
+    window.addEventListener('resize', () => this.resizeReticleOverlay());
     this.syncSetupVisibility();
+    this.syncHardwareButtons();
 
     requestAnimationFrame(this.loop);
+  }
+
+  private resizeReticleOverlay(): void {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    this.reticleOverlay.width = Math.floor(w * dpr);
+    this.reticleOverlay.height = Math.floor(h * dpr);
+    this.reticleOverlay.style.width = `${w}px`;
+    this.reticleOverlay.style.height = `${h}px`;
+    this.reticleCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+
+  private syncHardwareButtons(): void {
+    const camOn = this.hands.getState().cameraActive;
+    const micOn = this.mic.getState().active;
+
+    this.btnEnableBoth.textContent = camOn ? '🟢 Camera: ON (Turn Off)' : '📷 Camera: Off (Enable)';
+    this.btnEnableBoth.classList.toggle('hw-on', camOn);
+    this.btnEnableMic.textContent = micOn ? '🟢 Mic: ON (Turn Off)' : '🎙️ Mic: Off (Enable)';
+    this.btnEnableMic.classList.toggle('hw-on', micOn);
+
+    this.btnCamHud.classList.toggle('hw-on', camOn);
+    this.btnCamHud.classList.toggle('hw-off', !camOn);
+    this.btnCamHud.title = camOn ? 'Camera ON — Click to Turn Off' : 'Camera OFF — Click to Turn On';
+
+    this.btnMicHud.classList.toggle('hw-on', micOn);
+    this.btnMicHud.classList.toggle('hw-off', !micOn);
+    this.btnMicHud.title = micOn ? 'Mic ON — Click to Turn Off' : 'Mic OFF — Click to Turn On';
+
+    this.pipPlaceholder.classList.toggle('hidden', camOn);
+  }
+
+  private async toggleCamera(): Promise<void> {
+    if (this.hands.getState().cameraActive) {
+      this.hands.stopWebcam();
+      this.syncHardwareButtons();
+      this.setupHwStatus.textContent = 'Camera turned off. Re-enable anytime or use Mouse Aim.';
+      return;
+    }
+    this.hands.setSource('webcam');
+    document.querySelectorAll<HTMLButtonElement>('#aim-toggle .seg-btn').forEach((b) => {
+      b.classList.toggle('active', b.dataset.aim === 'webcam');
+    });
+    this.syncSetupVisibility();
+    this.btnEnableBoth.disabled = true;
+    this.btnEnableBoth.textContent = 'Starting Camera...';
+    const ok = await this.hands.startWebcam(this.videoEl);
+    this.btnEnableBoth.disabled = false;
+    this.syncHardwareButtons();
+    this.setupHwStatus.textContent = ok
+      ? 'Camera live! Aim your finger-gun at any button and yell "PEW!" (or drop thumb) to shoot it!'
+      : `${this.hands.getState().error ?? 'Camera unavailable'} (Mouse Aim still works!)`;
+  }
+
+  private async toggleMic(): Promise<void> {
+    if (this.mic.getState().active) {
+      this.mic.stop();
+      this.syncHardwareButtons();
+      this.setupHwStatus.textContent = 'Microphone turned off. You can still shoot with Thumb Hammer, Spacebar, or Click!';
+      return;
+    }
+    this.btnEnableMic.disabled = true;
+    this.btnEnableMic.textContent = 'Starting Mic...';
+    const ok = await this.mic.start();
+    this.btnEnableMic.disabled = false;
+    this.syncHardwareButtons();
+    this.setupHwStatus.textContent = ok
+      ? 'Mic live! Test yelling "PEW!" or aim at DRAW! START SHOWDOWN and yell "PEW!"'
+      : this.mic.getState().statusText;
   }
 
   private refreshRecords(): void {
@@ -162,37 +241,20 @@ class DeadeyeShowdownApp {
       this.hands.setDualWield(this.chkDual.checked);
     });
 
-    this.btnEnableBoth.addEventListener('click', async () => {
-      this.btnEnableBoth.disabled = true;
-      this.btnEnableBoth.textContent = 'Starting Camera & Mic...';
-      const [camOk, micOk] = await Promise.all([
-        this.hands.startWebcam(this.videoEl),
-        this.mic.start(),
-      ]);
-      this.btnEnableBoth.disabled = false;
-      this.btnEnableBoth.textContent =
-        camOk && micOk ? '📷 + 🎙️ Both Active ✓' : 'Retry Camera & Mic';
-
-      if (camOk) this.pipPlaceholder.classList.add('hidden');
-      if (micOk) this.btnEnableMic.textContent = '🎙️ Mic Active ✓';
-
-      if (camOk && micOk) {
-        this.setupHwStatus.textContent = 'Ready! Point your finger-gun and yell "PEW!" to test the meter below!';
-      } else {
-        const camErr = camOk ? 'Cam OK' : `Cam: ${this.hands.getState().error ?? 'off'}`;
-        const micErr = micOk ? 'Mic OK' : `Mic: ${this.mic.getState().error ?? 'off'}`;
-        this.setupHwStatus.textContent = `${camErr} • ${micErr} (Mouse/Spacebar still work!)`;
-      }
+    this.btnEnableBoth.addEventListener('click', () => {
+      void this.toggleCamera();
     });
 
-    this.btnEnableMic.addEventListener('click', async () => {
-      this.btnEnableMic.disabled = true;
-      const ok = await this.mic.start();
-      this.btnEnableMic.disabled = false;
-      this.btnEnableMic.textContent = ok ? '🎙️ Mic Active ✓' : 'Retry Mic';
-      this.setupHwStatus.textContent = ok
-        ? 'Mic live! Test yelling "PEW!" or "BANG!" below!'
-        : this.mic.getState().statusText;
+    this.btnEnableMic.addEventListener('click', () => {
+      void this.toggleMic();
+    });
+
+    this.btnCamHud.addEventListener('click', () => {
+      void this.toggleCamera();
+    });
+
+    this.btnMicHud.addEventListener('click', () => {
+      void this.toggleMic();
     });
 
     const syncSensitivity = (rawPct: number) => {
@@ -259,20 +321,17 @@ class DeadeyeShowdownApp {
   }
 
   private async startMatch(): Promise<void> {
-    // If webcam mode is chosen and camera isn't live yet, auto-start camera (and mic if not active)
     if (this.hands.getSource() === 'webcam' && !this.hands.getState().cameraActive) {
       const camOk = await this.hands.startWebcam(this.videoEl);
-      if (camOk) {
-        this.pipPlaceholder.classList.add('hidden');
-      } else {
+      this.syncHardwareButtons();
+      if (!camOk) {
         this.setupHwStatus.textContent = `${this.hands.getState().error ?? 'Camera unavailable'} — switch to Mouse Aim to play without a camera!`;
         return;
       }
     }
     if (!this.mic.getState().active && this.hands.getSource() === 'webcam') {
-      // Try enabling mic quietly too; if denied, player can still use Thumb Hammer / Space / Click
-      const micOk = await this.mic.start();
-      if (micOk) this.btnEnableMic.textContent = '🎙️ Mic Active ✓';
+      await this.mic.start();
+      this.syncHardwareButtons();
     }
 
     this.score = 0;
@@ -666,13 +725,20 @@ class DeadeyeShowdownApp {
       this.micDot.classList.toggle('live', micState.active);
       this.micStatusShort.textContent = micState.active ? 'LIVE' : 'Off';
 
+      const inModal = this.phase === 'menu' || this.phase === 'gameover';
+      if (inModal) {
+        this.updateMenuReticles(handState.reticles);
+      } else {
+        this.clearMenuReticles();
+      }
+
       if (micState.triggeredThisFrame) {
         this.micFlashTimer = 0.28;
-        if (this.phase === 'menu') {
-          // Live setup mic test! Play a crisp gunshot & flash "PEW DETECTED!"
-          this.mic.suppressBriefly(250);
+        if (inModal) {
+          this.mic.suppressBriefly(320);
           this.sfx.playGunshot();
-        } else if (this.phase !== 'gameover') {
+          this.tryShootHoveredMenuButton(nowMs);
+        } else {
           this.fireActiveReticles('mic');
         }
       }
@@ -686,10 +752,13 @@ class DeadeyeShowdownApp {
         this.setupPewFlash.classList.remove('active');
       }
 
-      // Independent per-hand Thumb-Hammer trigger!
-      if (this.phase !== 'menu' && this.phase !== 'gameover') {
-        for (const r of handState.reticles) {
-          if (r.thumbTriggered) {
+      // Independent per-hand Thumb-Hammer trigger (works in-game AND to shoot menu buttons!)
+      for (const r of handState.reticles) {
+        if (r.thumbTriggered) {
+          if (inModal) {
+            this.sfx.playGunshot();
+            this.tryShootHoveredMenuButton(nowMs);
+          } else {
             this.fireShot({ x: r.x, y: r.y, reticleId: r.id, trigger: 'thumb' });
           }
         }
@@ -705,6 +774,95 @@ class DeadeyeShowdownApp {
       console.error('Deadeye frame error recovered:', err);
     }
   };
+
+  private clearMenuReticles(): void {
+    this.reticleCtx.clearRect(0, 0, window.innerWidth, window.innerHeight);
+    if (this.hoveredMenuBtn) {
+      this.hoveredMenuBtn.classList.remove('aim-targeted');
+      this.hoveredMenuBtn = null;
+    }
+  }
+
+  private updateMenuReticles(reticles: ReturnType<HandTracker['getState']>['reticles']): void {
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    this.reticleCtx.clearRect(0, 0, w, h);
+
+    // Only draw overlay reticles & shoot-to-click when webcam finger-guns are active
+    if (this.hands.getSource() !== 'webcam' || reticles.length === 0) {
+      if (this.hoveredMenuBtn) {
+        this.hoveredMenuBtn.classList.remove('aim-targeted');
+        this.hoveredMenuBtn = null;
+      }
+      return;
+    }
+
+    const activeModal = this.phase === 'gameover' ? this.gameoverOverlay : this.setupOverlay;
+    const buttons = Array.from(activeModal.querySelectorAll<HTMLButtonElement>('button')).filter(
+      (b) => !b.disabled && b.offsetParent !== null
+    );
+
+    let matchedBtn: HTMLButtonElement | null = null;
+
+    for (const r of reticles) {
+      const px = r.x * w;
+      const py = r.y * h;
+      let hitThis = false;
+
+      for (const btn of buttons) {
+        const rect = btn.getBoundingClientRect();
+        if (px >= rect.left - 8 && px <= rect.right + 8 && py >= rect.top - 8 && py <= rect.bottom + 8) {
+          matchedBtn = btn;
+          hitThis = true;
+          break;
+        }
+      }
+
+      // Draw crisp crosshair right above the modal!
+      const col = hitThis ? '#facc15' : r.id === 1 ? '#38bdf8' : '#ef4444';
+      const rad = hitThis ? 20 : 24;
+      this.reticleCtx.save();
+      this.reticleCtx.translate(px, py);
+      this.reticleCtx.strokeStyle = col;
+      this.reticleCtx.lineWidth = hitThis ? 4 : 3;
+      this.reticleCtx.shadowColor = col;
+      this.reticleCtx.shadowBlur = hitThis ? 14 : 4;
+      this.reticleCtx.beginPath();
+      this.reticleCtx.arc(0, 0, rad, 0, Math.PI * 2);
+      this.reticleCtx.stroke();
+      this.reticleCtx.shadowBlur = 0;
+      this.reticleCtx.beginPath();
+      this.reticleCtx.moveTo(-rad - 8, 0);
+      this.reticleCtx.lineTo(-6, 0);
+      this.reticleCtx.moveTo(6, 0);
+      this.reticleCtx.lineTo(rad + 8, 0);
+      this.reticleCtx.moveTo(0, -rad - 8);
+      this.reticleCtx.lineTo(0, -6);
+      this.reticleCtx.moveTo(0, 6);
+      this.reticleCtx.lineTo(0, rad + 8);
+      this.reticleCtx.stroke();
+      this.reticleCtx.fillStyle = '#fff';
+      this.reticleCtx.beginPath();
+      this.reticleCtx.arc(0, 0, 3, 0, Math.PI * 2);
+      this.reticleCtx.fill();
+      this.reticleCtx.restore();
+    }
+
+    if (this.hoveredMenuBtn !== matchedBtn) {
+      this.hoveredMenuBtn?.classList.remove('aim-targeted');
+      this.hoveredMenuBtn = matchedBtn;
+      this.hoveredMenuBtn?.classList.add('aim-targeted');
+    }
+  }
+
+  private tryShootHoveredMenuButton(nowMs: number): void {
+    if (!this.hoveredMenuBtn || nowMs - this.lastMenuShootMs < 450) return;
+    this.lastMenuShootMs = nowMs;
+    const btn = this.hoveredMenuBtn;
+    btn.classList.remove('aim-targeted');
+    this.hoveredMenuBtn = null;
+    btn.click();
+  }
 
   private updateGameplay(dt: number): void {
     // Animate targets (entering, hit hat-fly, bottles)

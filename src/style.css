@@ -36,6 +36,35 @@ body,
   cursor: crosshair;
 }
 
+#reticle-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  pointer-events: none;
+}
+
+.aim-targeted {
+  outline: 3px solid var(--gold) !important;
+  outline-offset: 3px;
+  box-shadow: 0 0 24px rgba(250, 204, 21, 0.75) !important;
+  transform: scale(1.03);
+}
+
+.icon-btn.hw-on {
+  border-color: var(--green);
+  background: rgba(34, 197, 94, 0.25);
+}
+
+.icon-btn.hw-off {
+  opacity: 0.55;
+}
+
+.action-chip.hw-on {
+  border-color: var(--green);
+  background: rgba(34, 197, 94, 0.22);
+  color: #86efac;
+}
+
 .hidden {
   display: none !important;
 }
