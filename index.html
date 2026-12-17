@@ -98,72 +98,80 @@
           <div class="wanted-ribbon">★ WANTED: FASTEST FINGER IN THE WEST ★</div>
           <h1 class="game-title">DEADEYE SHOWDOWN</h1>
           <p class="game-subtitle">
-            Aim with your <strong>finger-gun</strong> (1 or 2 hands!) — fire silently with a <strong>recoil flick UP</strong>, <strong>thumb drop</strong>, <strong>Deadeye hold</strong>, or yell <strong>"PEW!"</strong>
+            Point at any outlaw (or button) and hold steady to lock &amp; shoot — works with 1 or 2 hands!
           </p>
 
-          <div class="setup-grid">
-            <div class="setup-box">
-              <label class="box-label">1. GAME MODE</label>
-              <div class="segmented" id="mode-toggle">
-                <button data-mode="duel" class="seg-btn active">🤠 Quickdraw Duel</button>
-                <button data-mode="saloon" class="seg-btn">🚪 Saloon Shootout</button>
-              </div>
-              <div id="mode-desc" class="box-hint">
-                Classic Wild Gunman! Wait for "FIRE!!", then aim &amp; yell "PEW!" faster than the outlaw. Watch out for Twin Desperados!
-              </div>
-            </div>
-
-            <div class="setup-box">
-              <label class="box-label">2. AIM &amp; TRACKER MODE</label>
-              <div class="segmented" id="aim-toggle">
-                <button data-aim="pose-arm" class="seg-btn active" title="Best for TVs &amp; distance — tracks your whole arm/wrist smoothly like Chop Fruity">📺 TV Arm Aim</button>
-                <button data-aim="finger-gun" class="seg-btn" title="Close-up 21-point finger-gun tracking (best within ~1.5m)">🖐️ Finger-Gun</button>
-                <button data-aim="mouse" class="seg-btn">🖱️ Mouse</button>
-              </div>
-              <div class="hw-row">
-                <button id="btn-enable-both" class="action-chip primary-chip">📷 Camera: Off</button>
-                <button id="btn-enable-mic" class="action-chip">🎙️ Mic: Off</button>
-                <button id="btn-calibrate-aim" class="action-chip cal-chip" title="Calibrate aim to your exact TV &amp; camera position (hold steady 1s on 2 targets)">🎯 Calibrate Aim</button>
-                <label class="dual-toggle">
-                  <input id="chk-dual-wield" type="checkbox" checked />
-                  <span>Dual Wield</span>
-                </label>
-              </div>
-              <div id="setup-hw-status" class="box-hint">
-                <strong>TV Arm Aim</strong> works from 1–4m away! Click <strong>🎯 Calibrate Aim</strong> and hold steady on 2 corners to match your TV!
-              </div>
-            </div>
-
-            <div class="setup-box mic-test-box">
-              <div class="mic-test-head">
-                <label class="box-label">3. FIRE TRIGGER</label>
-                <span id="setup-pew-flash" class="pew-flash">💥 PEW DETECTED!</span>
-              </div>
-              <div class="segmented" id="fire-mode-toggle">
-                <button data-fire="deadeye-hold" class="seg-btn active" title="Hold steady on target for 0.4s to lock &amp; shoot (Zero accidental shots!)">🎯 Deadeye Hold</button>
-                <button data-fire="mic-and-hand" class="seg-btn" title="Yell PEW! into microphone (zero accidental hand shots)">🎙️ Mic "PEW!"</button>
-                <button data-fire="hand-silent" class="seg-btn" title="Hold steady then do a crisp upward recoil flick (or thumb drop close-up)">🔫 Flick / Thumb</button>
-              </div>
-              <div id="fire-mode-hint" class="box-hint">
-                <strong>Zero Accidental Shots!</strong> Point at any outlaw (or menu button) and hold steady for <strong>0.4s</strong> — the lock ring fills and fires automatically!
-              </div>
-              <div id="mic-meter-block" class="hidden" style="margin-top: 8px;">
-                <div class="vu-track large-vu">
-                  <div id="setup-vu-fill" class="vu-fill"></div>
-                  <div id="setup-vu-threshold" class="vu-threshold"></div>
-                </div>
-                <div class="mic-slider-row">
-                  <span>Mic Sensitivity</span>
-                  <input id="mic-sens-setup" type="range" min="15" max="95" value="62" />
-                  <span id="setup-sens-val">62%</span>
-                </div>
-              </div>
-            </div>
+          <div class="quick-cam-row">
+            <button id="btn-enable-both" class="action-chip primary-chip">📷 Camera: Off</button>
+            <button id="btn-calibrate-aim" class="action-chip cal-chip" title="Optional 2-point hold calibration for your screen">🎯 Calibrate Aim</button>
           </div>
 
-          <button id="btn-start-game" class="draw-btn">
-            <span>DRAW! START SHOWDOWN</span>
-          </button>
+          <div class="play-modes-row">
+            <button id="btn-start-game" class="draw-btn">
+              <span>🤠 PLAY DUEL</span>
+            </button>
+            <button id="btn-start-saloon" class="draw-btn saloon-btn">
+              <span>🚪 PLAY SALOON</span>
+            </button>
+          </div>
+
+          <details class="options-drawer">
+            <summary class="options-summary">⚙️ Options (Aim Mode, Mic "PEW!", Flick, Dual Wield)</summary>
+            <div class="setup-grid">
+              <div class="setup-box hidden">
+                <div class="segmented" id="mode-toggle">
+                  <button data-mode="duel" class="seg-btn active">Duel</button>
+                  <button data-mode="saloon" class="seg-btn">Saloon</button>
+                </div>
+                <div id="mode-desc" class="box-hint"></div>
+              </div>
+
+              <div class="setup-box">
+                <label class="box-label">AIM TRACKER</label>
+                <div class="segmented" id="aim-toggle">
+                  <button data-aim="pose-arm" class="seg-btn active" title="Smooth arm/wrist aim — works at desk or across a room">📺 Arm Aim</button>
+                  <button data-aim="finger-gun" class="seg-btn" title="Close-up 21-point finger-gun tracking">🖐️ Finger-Gun</button>
+                  <button data-aim="mouse" class="seg-btn">🖱️ Mouse</button>
+                </div>
+                <div class="hw-row">
+                  <button id="btn-enable-mic" class="action-chip">🎙️ Mic: Off</button>
+                  <label class="dual-toggle">
+                    <input id="chk-dual-wield" type="checkbox" checked />
+                    <span>Dual Wield</span>
+                  </label>
+                </div>
+                <div id="setup-hw-status" class="box-hint">
+                  Arm Aim works smoothly from any distance!
+                </div>
+              </div>
+
+              <div class="setup-box mic-test-box">
+                <div class="mic-test-head">
+                  <label class="box-label">FIRE TRIGGER</label>
+                  <span id="setup-pew-flash" class="pew-flash">💥 PEW DETECTED!</span>
+                </div>
+                <div class="segmented" id="fire-mode-toggle">
+                  <button data-fire="deadeye-hold" class="seg-btn active" title="Hold steady on target for 0.4s to lock &amp; shoot">🎯 Deadeye Hold</button>
+                  <button data-fire="mic-and-hand" class="seg-btn" title="Yell PEW! into microphone">🎙️ Mic "PEW!"</button>
+                  <button data-fire="hand-silent" class="seg-btn" title="Hold steady then do a sharp upward recoil flick">🔫 Flick / Thumb</button>
+                </div>
+                <div id="fire-mode-hint" class="box-hint">
+                  <strong>Zero Accidental Shots!</strong> Hold steady on an outlaw for <strong>0.40s</strong> to lock &amp; fire!
+                </div>
+                <div id="mic-meter-block" class="hidden" style="margin-top: 8px;">
+                  <div class="vu-track large-vu">
+                    <div id="setup-vu-fill" class="vu-fill"></div>
+                    <div id="setup-vu-threshold" class="vu-threshold"></div>
+                  </div>
+                  <div class="mic-slider-row">
+                    <span>Mic Sensitivity</span>
+                    <input id="mic-sens-setup" type="range" min="15" max="95" value="62" />
+                    <span id="setup-sens-val">62%</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </details>
 
           <div class="record-line">
             High Bounty: <strong id="setup-best-score">$0</strong> • Fastest Draw: <strong id="setup-best-draw">--</strong>

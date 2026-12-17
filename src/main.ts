@@ -517,6 +517,11 @@ class DeadeyeShowdownApp {
     this.micSensHud.addEventListener('input', () => syncSensitivity(Number(this.micSensHud.value)));
 
     document.getElementById('btn-start-game')!.addEventListener('click', () => {
+      this.mode = 'duel';
+      void this.startMatch();
+    });
+    document.getElementById('btn-start-saloon')!.addEventListener('click', () => {
+      this.mode = 'saloon';
       void this.startMatch();
     });
     document.getElementById('btn-play-again')!.addEventListener('click', () => {
@@ -1099,6 +1104,7 @@ class DeadeyeShowdownApp {
     );
 
     let matchedBtn: HTMLButtonElement | null = null;
+    let matchedReticle: (typeof reticles)[number] | null = null;
 
     for (const r of reticles) {
       const px = r.x * w;
@@ -1109,6 +1115,7 @@ class DeadeyeShowdownApp {
         const rect = btn.getBoundingClientRect();
         if (px >= rect.left - 8 && px <= rect.right + 8 && py >= rect.top - 8 && py <= rect.bottom + 8) {
           matchedBtn = btn;
+          matchedReticle = r;
           hitThis = true;
           break;
         }
@@ -1153,13 +1160,13 @@ class DeadeyeShowdownApp {
       // In Deadeye Hold mode, holding finger-gun on a menu button for 0.65s clicks it hands-free!
       this.menuDwellSec += 1 / 60;
       const pct = Math.min(1, this.menuDwellSec / 0.65);
-      const r0 = reticles[0];
-      if (r0) {
+      const rRing = matchedReticle ?? reticles[0];
+      if (rRing) {
         this.reticleCtx.save();
         this.reticleCtx.strokeStyle = '#22c55e';
         this.reticleCtx.lineWidth = 5;
         this.reticleCtx.beginPath();
-        this.reticleCtx.arc(r0.x * w, r0.y * h, 28, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * pct);
+        this.reticleCtx.arc(rRing.x * w, rRing.y * h, 28, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * pct);
         this.reticleCtx.stroke();
         this.reticleCtx.restore();
       }

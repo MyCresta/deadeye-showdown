@@ -835,3 +835,64 @@ body,
     width: 175px;
   }
 }
+
+/* Showcase-first streamlined front screen & collapsible options drawer */
+.quick-cam-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
+.play-modes-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.draw-btn.saloon-btn {
+  background: linear-gradient(135deg, #d97706, #b45309);
+  box-shadow: 0 6px 20px rgba(217, 119, 6, 0.35);
+}
+
+.options-drawer {
+  margin-top: 6px;
+  border-radius: 12px;
+  border: 1px solid rgba(251, 191, 36, 0.22);
+  background: rgba(15, 9, 6, 0.48);
+  text-align: left;
+  overflow: hidden;
+}
+
+.options-summary {
+  padding: 9px 14px;
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--muted);
+  cursor: pointer;
+  list-style: none;
+  text-align: center;
+  transition: color 0.15s ease, background 0.15s ease;
+}
+
+.options-summary::-webkit-details-marker {
+  display: none;
+}
+
+.options-summary:hover {
+  color: var(--parchment);
+  background: rgba(251, 191, 36, 0.08);
+}
+
+.options-drawer[open] .options-summary {
+  border-bottom: 1px solid rgba(251, 191, 36, 0.16);
+  color: var(--gold);
+}
+
+.options-drawer .setup-grid {
+  padding: 12px;
+  margin-bottom: 0;
+}
