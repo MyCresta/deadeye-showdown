@@ -27,6 +27,7 @@ function defaultCalibration(): AimCalibration {
 
 interface SmoothedHandSlot {
   active: boolean;
+  lastSeenMs: number;
   x: number;
   y: number;
   rawX: number;
@@ -176,6 +177,7 @@ export class HandTracker {
   private createSlot(handedness: 'Left' | 'Right'): SmoothedHandSlot {
     return {
       active: false,
+      lastSeenMs: 0,
       x: 0.5,
       y: 0.5,
       rawX: 0.5,
@@ -263,9 +265,10 @@ export class HandTracker {
           },
           runningMode: 'VIDEO',
           numHands: 2,
-          minHandDetectionConfidence: 0.45,
-          minHandPresenceConfidence: 0.45,
-          minTrackingConfidence: 0.45,
+          // Lower thresholds help built-in laptop cams track distant/angled hands reliably
+          minHandDetectionConfidence: 0.28,
+          minHandPresenceConfidence: 0.28,
+          minTrackingConfidence: 0.26,
         });
       };
 
@@ -306,8 +309,8 @@ export class HandTracker {
 
       const stream = await navigator.mediaDevices.getUserMedia({
         video: {
-          width: { ideal: 640 },
-          height: { ideal: 480 },
+          width: { ideal: 1280 },
+          height: { ideal: 720 },
           facingMode: 'user',
         },
         audio: false,
@@ -426,7 +429,8 @@ export class HandTracker {
         }
 
         for (let s = 0; s < 2; s++) {
-          if (!seenSlots.has(s)) {
+          // 240ms dropout grace so brief motion-blur or low-cam flicker doesn't kill your crosshair!
+          if (!seenSlots.has(s) && nowMs - this.slots[s].lastSeenMs > 240) {
             this.slots[s].active = false;
             this.slots[s].thumbCocked = false;
           }
@@ -555,6 +559,7 @@ export class HandTracker {
     }
 
     slot.handedness = handedness;
+    slot.lastSeenMs = nowMs;
 
     // Finger-gun gesture check
     const palmSize = Math.max(0.04, dist2d(wrist, middleMcp));
