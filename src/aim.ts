@@ -1,35 +1,51 @@
-// Work in calibrated screen coordinates. Filter measurement noise at camera
-// rate and move the visible (and hittable) point at display rate.
-export class AimFilter {
-  x = 0.5;
-  y = 0.5;
-  private targetX = 0.5;
-  private targetY = 0.5;
-  private pendingJump = false;
+// Screen-space precision filter. A fast response needs two samples on the same
+// side of the estimate. A large horizontal movement never amplifies vertical noise.
+class AimAxis {
+  position = 0.5;
+  private estimate = 0.5;
+  private previous = 0.5;
 
-  sample(x: number, y: number, dt: number, first: boolean): void {
+  sample(value: number, dt: number, first: boolean, noise: number): void {
     if (first) {
-      this.x = this.targetX = x;
-      this.y = this.targetY = y;
-      this.pendingJump = false;
+      this.position = this.estimate = this.previous = value;
       return;
     }
-    const distance = Math.hypot(x - this.targetX, y - this.targetY);
-    if (distance > 0.18 && !this.pendingJump) {
-      this.pendingJump = true;
-      return;
-    }
-    this.pendingJump = false;
-    const motion = Math.min(1, Math.max(0, (distance - 0.012) / 0.065));
-    const alpha = (1 - Math.exp(-(6 + 38 * motion) * dt)) * Math.min(1, distance / 0.012);
-    this.targetX += (x - this.targetX) * alpha;
-    this.targetY += (y - this.targetY) * alpha;
+    const error = value - this.estimate;
+    const support = Math.sign(error) * (this.previous - this.estimate);
+    this.previous = value;
+    if (Math.abs(error) > noise * 3 && support < noise) return;
+
+    const confirmed = Math.min(Math.abs(error), support);
+    const motion = Math.max(0, Math.min(1, (confirmed / noise - 0.65) / 2));
+    const rate = 4 + 48 * motion * motion;
+    const step = Math.min(Math.abs(error), Math.max(noise, support * 2));
+    this.estimate += Math.sign(error) * step * (1 - Math.exp(-rate * dt));
   }
 
   advance(dt: number): void {
-    const blend = 1 - Math.exp(-36 * dt);
-    this.x += (this.targetX - this.x) * blend;
-    this.y += (this.targetY - this.y) * blend;
+    // Let the estimate move inside a small radius without shaking the sight.
+    // Slide the boundary with it so fine corrections never have to jump.
+    const delta = this.estimate - this.position;
+    const travel = Math.max(0, Math.abs(delta) - 0.0035);
+    this.position += Math.sign(delta) * travel * (1 - Math.exp(-42 * dt));
+  }
+}
+
+export class AimFilter {
+  private readonly horizontal = new AimAxis();
+  private readonly vertical = new AimAxis();
+
+  get x(): number { return this.horizontal.position; }
+  get y(): number { return this.vertical.position; }
+
+  sample(x: number, y: number, dt: number, first: boolean, noiseX = 0.018, noiseY = 0.021): void {
+    this.horizontal.sample(x, dt, first, noiseX);
+    this.vertical.sample(y, dt, first, noiseY);
+  }
+
+  advance(dt: number): void {
+    this.horizontal.advance(dt);
+    this.vertical.advance(dt);
   }
 }
 

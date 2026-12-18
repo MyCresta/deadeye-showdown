@@ -312,12 +312,13 @@ class DeadeyeShowdownApp {
       const drift = Math.hypot(r.rawX - this.calAnchorRaw.x, r.rawY - this.calAnchorRaw.y);
       if (drift < 0.032) {
         this.calSteadySec += dt;
-        // Gently track center of steady hold
-        this.calAnchorRaw.x += (r.rawX - this.calAnchorRaw.x) * 0.12;
-        this.calAnchorRaw.y += (r.rawY - this.calAnchorRaw.y) * 0.12;
+        // Average the stable part of the hold instead of saving the final frame.
+        const weight = dt / (this.calSteadySec + dt);
+        this.calAnchorRaw.x += (r.rawX - this.calAnchorRaw.x) * weight;
+        this.calAnchorRaw.y += (r.rawY - this.calAnchorRaw.y) * weight;
       } else {
         this.calAnchorRaw = { x: r.rawX, y: r.rawY };
-        this.calSteadySec = Math.max(0, this.calSteadySec - dt * 2.5);
+        this.calSteadySec = 0;
       }
     }
 
@@ -358,13 +359,15 @@ class DeadeyeShowdownApp {
     }
 
     const r = reticles[0];
+    const rawX = this.calAnchorRaw?.x ?? r.rawX;
+    const rawY = this.calAnchorRaw?.y ?? r.rawY;
     this.mic.suppressBriefly(600);
     this.sfx.playGunshot();
     this.calSteadySec = 0;
     this.calAnchorRaw = null;
 
     if (this.calStep === 1) {
-      this.calPoint1 = { rawX: r.rawX, rawY: r.rawY, palmSize: r.palmSize };
+      this.calPoint1 = { rawX, rawY, palmSize: r.palmSize };
       this.calStep = 2;
       this.calCooldownSec = 1.15; // Give player clean time to move to Target 2!
       this.sfx.playHit(1);
@@ -375,7 +378,7 @@ class DeadeyeShowdownApp {
     if (this.calStep === 2 && this.calPoint1) {
       const res = this.hands.applyTwoPointCalibration(
         { ...this.calPoint1, screenX: this.calTargets[0].x, screenY: this.calTargets[0].y },
-        { rawX: r.rawX, rawY: r.rawY, palmSize: r.palmSize, screenX: this.calTargets[1].x, screenY: this.calTargets[1].y }
+        { rawX, rawY, palmSize: r.palmSize, screenX: this.calTargets[1].x, screenY: this.calTargets[1].y }
       );
       if (!res.ok) {
         this.sfx.playFoul();

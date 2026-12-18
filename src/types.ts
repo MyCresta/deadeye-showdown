@@ -13,7 +13,7 @@ export interface AimCalibration {
   halfSpanY: number;
   /** Reference palm scale at calibration distance for pinhole Z-distance compensation */
   refPalmSize: number;
-  /** Whether to dynamically compensate for stepping closer/farther */
+  /** Estimate distance once when acquiring an uncalibrated hand */
   autoDistance: boolean;
 }
 

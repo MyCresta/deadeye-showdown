@@ -63,6 +63,7 @@ interface SmoothedHandSlot {
   rawX: number;
   rawY: number;
   palmSize: number;
+  scaleSamples: number;
   handedness: 'Left' | 'Right';
   recoil: number;
 }
@@ -215,6 +216,7 @@ export class HandTracker {
       autoDistance: false,
     };
 
+    for (const slot of this.slots) slot.active = false;
     try {
       localStorage.setItem(AIM_CAL_KEYS[this.engine], JSON.stringify(this.calibration));
     } catch {
@@ -225,6 +227,7 @@ export class HandTracker {
 
   public resetCalibration(): void {
     this.calibration = defaultCalibration(this.engine);
+    for (const slot of this.slots) slot.active = false;
     try {
       localStorage.removeItem(AIM_CAL_KEYS[this.engine]);
     } catch {
@@ -240,6 +243,7 @@ export class HandTracker {
       rawX: 0.5,
       rawY: 0.56,
       palmSize: 0.2,
+      scaleSamples: 0,
       handedness,
       recoil: 0,
     };
@@ -725,7 +729,8 @@ export class HandTracker {
         ? Math.hypot(1 - hand.lms[8].x - slot.rawX, hand.lms[8].y - slot.rawY)
         : Math.abs(hand.lms[9].x - 0.5);
       hands.sort((a, b) => rank(a) - rank(b));
-      if (slot.active && hands.length && rank(hands[0]) > 0.25) {
+      const expectedLabel = slot.handedness === 'Right' ? 'Left' : 'Right';
+      if (slot.active && hands.length && rank(hands[0]) > 0.25 && hands[0].label !== expectedLabel) {
         hands.length = 0;
       }
       if (this.raiseEnabled && hands.length === 2) {
@@ -789,11 +794,16 @@ export class HandTracker {
     if (nowMs - slot.lastSeenMs > 300) slot.active = false;
     if (!slot.active) {
       slot.palmSize = rawScale;
+      slot.scaleSamples = 1;
       slot.rawX = rawAimX;
       slot.rawY = rawAimY;
     } else {
-      const palmAlpha = 1 - Math.exp(-2.0 * Math.max(dt, 0.008));
-      slot.palmSize += (rawScale - slot.palmSize) * palmAlpha;
+      // Measure reach on acquisition only. Twisting a hand or shoulder while
+      // pointing must not zoom the entire screen around the camera center.
+      if (slot.scaleSamples < 8) {
+        slot.scaleSamples++;
+        slot.palmSize += (rawScale - slot.palmSize) / slot.scaleSamples;
+      }
       const rawAlpha = 1 - Math.exp(-15 * Math.max(dt, 0.008));
       slot.rawX += (rawAimX - slot.rawX) * rawAlpha;
       slot.rawY += (rawAimY - slot.rawY) * rawAlpha;
@@ -813,7 +823,10 @@ export class HandTracker {
     const targetX = clamp(0.5 + (rawAimX - effCenterX) / (2 * effHalfSpanX), 0.015, 0.985);
     const targetY = clamp(0.5 + (rawAimY - effCenterY) / (2 * effHalfSpanY), 0.02, 0.98);
 
-    slot.aim.sample(targetX, targetY, dt, !slot.active);
+    // A small calibrated range magnifies the same camera error on screen.
+    const noiseX = clamp(0.003 / effHalfSpanX, 0.018, 0.036);
+    const noiseY = clamp(0.004 / effHalfSpanY, 0.021, 0.042);
+    slot.aim.sample(targetX, targetY, dt, !slot.active, noiseX, noiseY);
     slot.active = true;
     slot.handedness = handedness;
     slot.lastSeenMs = nowMs;
