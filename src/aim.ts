@@ -86,6 +86,51 @@ export class AimFilter {
   }
 }
 
+// Collect a short cluster of real camera readings. A missed frame or a
+// stray landmark pauses the ring. Sustained movement starts a new cluster.
+export class CalibrationHold {
+  point: { rawX: number; rawY: number } | null = null;
+  private samples = 0;
+  private lastGoodMs = 0;
+  private heldMs = 0;
+  private paused = false;
+
+  get progress(): number { return Math.min(1, this.heldMs / 650); }
+
+  reset(): void {
+    this.point = null;
+    this.samples = 0;
+    this.heldMs = 0;
+    this.paused = false;
+  }
+
+  update(sample: { rawX: number; rawY: number; sampleMs: number } | undefined, nowMs: number): void {
+    if (this.point && nowMs - this.lastGoodMs > 240) this.reset();
+    if (!sample) {
+      this.paused = true;
+      return;
+    }
+
+    const { rawX, rawY, sampleMs } = sample;
+    if (!this.point) {
+      this.point = { rawX, rawY };
+      this.samples = 1;
+    } else {
+      if (sampleMs === this.lastGoodMs) return;
+      if (Math.hypot(rawX - this.point.rawX, rawY - this.point.rawY) > 0.045) {
+        this.paused = true;
+        return;
+      }
+      if (!this.paused) this.heldMs += Math.min(100, sampleMs - this.lastGoodMs);
+      this.samples++;
+      this.point.rawX += (rawX - this.point.rawX) / this.samples;
+      this.point.rawY += (rawY - this.point.rawY) / this.samples;
+    }
+    this.paused = false;
+    this.lastGoodMs = sampleMs;
+  }
+}
+
 // A visible low hand arms the trigger. Require consecutive raised samples,
 // then stay latched until the player lowers that same hand again.
 export class RaiseTrigger {

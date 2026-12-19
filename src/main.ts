@@ -1,4 +1,5 @@
 import { HandTracker } from './handTracker';
+import { CalibrationHold } from './aim';
 import { MicPewTrigger } from './micTrigger';
 import { WesternSoundFx } from './soundFx';
 import {
@@ -46,6 +47,7 @@ class DeadeyeShowdownApp {
   private readonly pipPlaceholder = document.getElementById('pip-placeholder')!;
   private readonly pipDot = document.getElementById('pip-dot')!;
   private readonly pipStatus = document.getElementById('pip-status')!;
+  private readonly aimHint = document.getElementById('aim-hint')!;
   private readonly dualBadge = document.getElementById('dual-badge')!;
 
   private readonly micHud = document.getElementById('mic-hud')!;
@@ -117,13 +119,12 @@ class DeadeyeShowdownApp {
     { uid: -1, sec: 0, cooldown: 0 },
   ];
 
-  // 2-Point Hold-Steady Light-Gun Calibration State (zero accidental bounce!)
+  // Two-point camera calibration
   private calActive = false;
   private calStep: 1 | 2 = 1;
   private calPoint1: { rawX: number; rawY: number } | null = null;
-  private calSteadySec = 0;
+  private readonly calHold = new CalibrationHold();
   private calCooldownSec = 0;
-  private calAnchorRaw: { x: number; y: number } | null = null;
   private readonly calTargets = [
     { x: 0.18, y: 0.20, label: 'POINT AT TARGET 1 (TOP-LEFT)' },
     { x: 0.82, y: 0.80, label: 'POINT AT TARGET 2 (BOTTOM-RIGHT)' },
@@ -204,11 +205,6 @@ class DeadeyeShowdownApp {
           ? 'Aim with one wrist. Lift the other above your shoulder to fire, then lower it to your chest.'
           : 'Aim with one finger. Lift the other hand above the camera midpoint to fire. Lower to reset.';
     }
-    document.getElementById('aim-hint')!.textContent = this.hands.getSource() === 'mouse'
-      ? 'Use the camera for hands-free play.'
-      : this.hands.getEngine() === 'pose-arm'
-        ? 'Across the room, raise an arm and aim with your wrist.'
-        : 'Extend your index finger and move your whole hand to aim.';
     const subtitle = document.querySelector<HTMLElement>('.game-subtitle')!;
     subtitle.textContent = this.hands.getSource() === 'mouse'
       ? 'Aim with the mouse and click to shoot.'
@@ -252,6 +248,7 @@ class DeadeyeShowdownApp {
     this.btnCalHud.classList.toggle('hw-on', cal.calibrated);
 
     this.pipPlaceholder.classList.toggle('hidden', camOn);
+    this.pipPanel.classList.toggle('streaming', camOn);
   }
 
   private async startCalibration(): Promise<void> {
@@ -262,20 +259,18 @@ class DeadeyeShowdownApp {
     this.calActive = true;
     this.calStep = 1;
     this.calPoint1 = null;
-    this.calSteadySec = 0;
+    this.calHold.reset();
     this.calCooldownSec = 0.85;
-    this.calAnchorRaw = null;
     this.hands.setRaiseEnabled(false);
     this.resetDwell();
-    this.updateCalibrationUI('Point naturally at Target 1 and hold steady for 1 second...');
+    this.updateCalibrationUI('Move your hand toward the top left.');
     this.calOverlay.classList.remove('hidden');
   }
 
   private closeCalibration(): void {
     this.calActive = false;
     this.calPoint1 = null;
-    this.calSteadySec = 0;
-    this.calAnchorRaw = null;
+    this.calHold.reset();
     this.calOverlay.classList.add('hidden');
     this.hands.setRaiseEnabled(this.fireMode === 'raise-hand');
     this.syncHardwareButtons();
@@ -290,45 +285,21 @@ class DeadeyeShowdownApp {
     this.calFeedback.textContent = feedback;
   }
 
-  private updateCalibrationHold(dt: number, reticles: ReturnType<HandTracker['getState']>['reticles']): void {
+  private updateCalibrationHold(dt: number, nowMs: number): void {
     const w = window.innerWidth;
     const h = window.innerHeight;
     this.reticleCtx.clearRect(0, 0, w, h);
 
     if (this.calCooldownSec > 0) {
       this.calCooldownSec = Math.max(0, this.calCooldownSec - dt);
-      this.calSteadySec = 0;
-      this.calAnchorRaw = null;
       return;
     }
 
-    if (reticles.length === 0) {
-      this.calSteadySec = 0;
-      this.calAnchorRaw = null;
-      this.calFeedback.textContent = 'Raise one arm clearly in camera view and point at the target...';
-      return;
-    }
-
-    const r = reticles[0];
-    if (!this.calAnchorRaw) {
-      this.calAnchorRaw = { x: r.rawX, y: r.rawY };
-      this.calSteadySec = 0;
-    } else {
-      const drift = Math.hypot(r.rawX - this.calAnchorRaw.x, r.rawY - this.calAnchorRaw.y);
-      if (drift < 0.032) {
-        this.calSteadySec += dt;
-        // Average the stable part of the hold instead of saving the final frame.
-        const weight = dt / (this.calSteadySec + dt);
-        this.calAnchorRaw.x += (r.rawX - this.calAnchorRaw.x) * weight;
-        this.calAnchorRaw.y += (r.rawY - this.calAnchorRaw.y) * weight;
-      } else {
-        this.calAnchorRaw = { x: r.rawX, y: r.rawY };
-        this.calSteadySec = 0;
-      }
-    }
-
-    const HOLD_SEC = 1.1;
-    const pct = Math.min(1, this.calSteadySec / HOLD_SEC);
+    const state = this.hands.getState();
+    const r = state.reticles[0];
+    const hint = !r ? state.statusText : this.calPoint1 ? this.hands.calibrationHint(this.calPoint1, r) : '';
+    this.calHold.update(hint ? undefined : r, nowMs);
+    const pct = this.calHold.progress;
     const t = this.calTargets[this.calStep - 1];
     const tx = t.x * w;
     const ty = t.y * h;
@@ -344,17 +315,12 @@ class DeadeyeShowdownApp {
       this.reticleCtx.arc(tx, ty, 52, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * pct);
       this.reticleCtx.stroke();
       this.reticleCtx.restore();
-      this.calFeedback.textContent = `Hold steady... locking Target ${this.calStep} (${Math.round(pct * 100)}%)`;
-    } else {
-      this.calFeedback.textContent = `Point at Target ${this.calStep} and hold steady for 1 second (or press Space)`;
     }
-
-    if (this.calSteadySec >= HOLD_SEC) {
-      this.captureCalibrationShot();
-    }
+    this.calFeedback.textContent = hint || `Hold steady for Target ${this.calStep} · ${Math.round(pct * 100)}%`;
+    if (pct === 1 && this.calHold.point) this.captureCalibrationShot(this.calHold.point);
   }
 
-  private captureCalibrationShot(): void {
+  private captureCalibrationShot(average?: { rawX: number; rawY: number }): void {
     if (this.calCooldownSec > 0) return;
     const reticles = this.hands.getState().reticles;
     if (reticles.length === 0) {
@@ -363,18 +329,15 @@ class DeadeyeShowdownApp {
       return;
     }
 
-    const r = reticles[0];
-    const rawX = this.calAnchorRaw?.x ?? r.rawX;
-    const rawY = this.calAnchorRaw?.y ?? r.rawY;
+    const { rawX, rawY } = average ?? reticles[0];
+    this.calHold.reset();
     this.mic.suppressBriefly(600);
-    this.sfx.playGunshot();
-    this.calSteadySec = 0;
-    this.calAnchorRaw = null;
 
     if (this.calStep === 1) {
+      this.sfx.playGunshot();
       this.calPoint1 = { rawX, rawY };
       this.calStep = 2;
-      this.calCooldownSec = 1.15; // Give player clean time to move to Target 2!
+      this.calCooldownSec = 0.65;
       this.sfx.playHit(1);
       this.updateCalibrationUI('✓ Target 1 locked! Now point at Bottom-Right & hold steady...');
       return;
@@ -387,13 +350,11 @@ class DeadeyeShowdownApp {
       );
       if (!res.ok) {
         this.sfx.playFoul();
-        this.calStep = 1;
-        this.calPoint1 = null;
-        this.calCooldownSec = 1.15;
-        this.updateCalibrationUI(res.error ?? 'Try again — point at Top-Left, then Bottom-Right!');
+        this.updateCalibrationUI(res.error);
         return;
       }
 
+      this.sfx.playGunshot();
       this.sfx.playVictory();
       this.closeCalibration();
       this.setupHwStatus.textContent =
@@ -955,7 +916,19 @@ class DeadeyeShowdownApp {
     this.handCtx.clearRect(0, 0, w, h);
 
     const hState = this.hands.getState();
-    this.pipStatus.textContent = hState.statusText;
+    if (this.pipStatus.textContent !== hState.statusText) this.pipStatus.textContent = hState.statusText;
+    if (this.phase === 'menu') {
+      let hint = hState.engine === 'pose-arm'
+        ? 'Across the room, raise an arm and aim with your wrist.'
+        : 'Extend your index finger and move your whole hand to aim.';
+      if (hState.source === 'mouse') hint = 'Use the camera for hands-free play.';
+      else if (hState.error) hint = hState.error;
+      else if (hState.cameraActive || this.btnEnableBoth.disabled) {
+        hint = hState.statusText;
+      }
+      if (this.aimHint.textContent !== hint) this.aimHint.textContent = hint;
+      this.aimHint.classList.toggle('tracked', hState.cameraActive && hState.handsDetected > 0);
+    }
     this.pipDot.classList.toggle('live', hState.handsDetected > 0);
     this.pipDot.classList.toggle('warn', hState.cameraActive && hState.handsDetected === 0);
     this.dualBadge.classList.toggle('hidden', hState.handsDetected < 2);
@@ -1013,7 +986,7 @@ class DeadeyeShowdownApp {
 
       const inModal = this.phase === 'menu' || this.phase === 'gameover';
       if (this.calActive) {
-        this.updateCalibrationHold(dt, handState.reticles);
+        this.updateCalibrationHold(dt, nowMs);
       } else if (inModal) {
         this.updateMenuReticles(handState.reticles, dt);
       } else {

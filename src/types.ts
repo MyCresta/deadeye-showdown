@@ -22,6 +22,7 @@ export interface AimReticle {
   /** Raw mirrored aim point (used during 2-point calibration) */
   rawX: number;
   rawY: number;
+  sampleMs: number;
   /** Visual recoil kick 0..1 */
   recoil: number;
   /** Optional 0..1 progress ring for Deadeye Auto-Lock hold mode */

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { AimFilter, RaiseTrigger } from '../src/aim.ts';
+import { AimFilter, CalibrationHold, RaiseTrigger } from '../src/aim.ts';
 import { targetAt } from '../src/westernStage.ts';
 
 test('hold ignores waiting and innocent targets, including in overlapping hit areas', () => {
@@ -189,6 +189,134 @@ function hand(x, y, label = 'Left') {
   points[0].y = y + 0.25;
   return { points, label: [{ categoryName: label }] };
 }
+
+test('new webcam frames keep tracking when the media timestamp repeats', () => {
+  const tracker = new HandTracker();
+  let onFrame;
+  const video = {
+    readyState: 4, videoWidth: 960, videoHeight: 540, currentTime: 0,
+    requestVideoFrameCallback(callback) { onFrame = callback; return 1; },
+    cancelVideoFrameCallback() { onFrame = null; },
+  };
+  tracker.videoEl = video;
+  tracker.state.cameraActive = true;
+  tracker.stream = { getTracks: () => [] };
+  const pointer = hand(0.5, 0.45);
+  let calls = 0;
+  tracker.handLandmarker = {
+    detectForVideo() {
+      calls++;
+      return { landmarks: [pointer.points], handedness: [pointer.label] };
+    },
+  };
+  tracker.startVideoFramePump(video);
+  for (let i = 1; i <= 12; i++) {
+    const now = i * 33;
+    onFrame(now, { mediaTime: 0 });
+    const state = tracker.update(1 / 60, now);
+    assert.equal(state.reticles.length, 1);
+    assert.equal(state.rawMirroredHands.length, 1);
+    tracker.update(1 / 60, now + 16);
+    assert.equal(calls, i, 'one inference per new camera frame');
+  }
+  const stopped = tracker.update(1 / 60, 1100);
+  assert.equal(stopped.reticles.length, 0);
+  assert.equal(stopped.handsDetected, 0);
+  assert.doesNotMatch(stopped.statusText, /tracked/i);
+  onFrame(1133, { mediaTime: 0 });
+  assert.equal(tracker.update(1 / 60, 1133).reticles.length, 1);
+  tracker.stopWebcam();
+  assert.equal(onFrame, null);
+});
+
+test('Firefox startup routes video to the CPU tracker and keeps the preview and sight in sync', async (t) => {
+  const { HandLandmarker } = await import('@mediapipe/tasks-vision');
+  const tracker = new HandTracker();
+  const pointer = hand(0.5, 0.45);
+  let visible = true;
+  const detector = {
+    detectForVideo() {
+      return visible ? { landmarks: [pointer.points], handedness: [pointer.label] } : { landmarks: [] };
+    },
+  };
+  const create = t.mock.method(HandLandmarker, 'createFromOptions', async () => detector);
+  const stream = { getTracks: () => [] };
+  const navigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  Object.defineProperty(globalThis, 'navigator', {
+    configurable: true,
+    value: { userAgent: 'Firefox/162.0', mediaDevices: { getUserMedia: async () => stream } },
+  });
+  t.after(() => Object.defineProperty(globalThis, 'navigator', navigator));
+  let next;
+  const video = {
+    readyState: 4, videoWidth: 960, videoHeight: 540, parentElement: { style: {} },
+    play: async () => {}, currentTime: 0,
+    requestVideoFrameCallback(callback) { next = callback; return 1; },
+    cancelVideoFrameCallback() { next = null; },
+  };
+  assert.ok(await tracker.startWebcam(video));
+  assert.equal(create.mock.calls[0].arguments[1].baseOptions.delegate, 'CPU');
+  for (let i = 1; i < 30; i++) {
+    visible = i < 10 || i > 18;
+    next(i * 33, { mediaTime: 0 });
+    const state = tracker.update(1 / 30, i * 33);
+    assert.equal(state.handsDetected, Number(visible));
+    assert.equal(state.reticles.length, Number(visible));
+    assert.equal(state.rawMirroredHands.length, Number(visible));
+  }
+  tracker.stopWebcam();
+  assert.equal(video.srcObject, null);
+});
+
+test('calibration completes through noisy holds and brief misses at either target', () => {
+  for (const fps of [15, 30, 60]) {
+    const tracker = new HandTracker();
+    const hold = new CalibrationHold();
+    const capture = (rawX, rawY) => {
+      hold.reset();
+      for (let i = 1; i <= 2 * fps; i++) {
+        const sampleMs = i * 1000 / fps;
+        const sample = {
+          rawX: rawX + 0.009 * Math.sin(i) + (i % 11 === 4 ? 0.1 : 0),
+          rawY: rawY + 0.012 * Math.cos(i * 2),
+          sampleMs,
+        };
+        hold.update(i % 8 === 5 ? undefined : sample, sampleMs);
+        if (hold.progress === 1) break;
+      }
+      assert.equal(hold.progress, 1);
+      assert.ok(Math.abs(hold.point.rawX - rawX) < 0.005);
+      assert.ok(Math.abs(hold.point.rawY - rawY) < 0.005);
+      return hold.point;
+    };
+    const first = capture(0.33, 0.30);
+    assert.match(tracker.calibrationHint(first, { rawX: 0.34, rawY: 0.65 }), /right/);
+    assert.match(tracker.calibrationHint(first, { rawX: 0.70, rawY: 0.31 }), /lower/);
+    const second = capture(0.66, 0.63);
+    assert.equal(tracker.calibrationHint(first, second), '');
+    assert.ok(tracker.applyTwoPointCalibration(
+      { ...first, screenX: 0.18, screenY: 0.2 }, { ...second, screenX: 0.82, screenY: 0.8 }
+    ).ok);
+  }
+});
+
+test('calibration cannot advance from a frozen frame or carry a hold across a long loss', () => {
+  const hold = new CalibrationHold();
+  const point = { rawX: 0.3, rawY: 0.24 };
+  for (let i = 1; i <= 10; i++) hold.update({ ...point, sampleMs: i * 33 }, i * 33);
+  const progress = hold.progress;
+  assert.ok(progress > 0);
+  for (let now = 331; now <= 450; now++) hold.update({ ...point, sampleMs: 330 }, now);
+  assert.equal(hold.progress, progress);
+  hold.update(undefined, 460);
+  assert.equal(hold.progress, progress);
+  hold.update(undefined, 610);
+  assert.equal(hold.progress, 0);
+  assert.equal(hold.point, null);
+  hold.update({ rawX: 0.6, rawY: 0.65, sampleMs: 650 }, 650);
+  assert.equal(hold.progress, 0);
+  assert.equal(hold.point.rawX, 0.6);
+});
 
 test('camera aim follows the same fingertip through hand order changes and loss', () => {
   const tracker = new HandTracker();

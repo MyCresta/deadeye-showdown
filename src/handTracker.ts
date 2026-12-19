@@ -75,7 +75,7 @@ export class HandTracker {
   private activeDelegate: 'GPU' | 'CPU' = 'GPU';
   private lastVideoTime = -1;
   private lastInferMs = 0;
-  private frameTime = -1;
+  private framePending = false;
   private vfcHandle: number | null = null;
   private slowGpuFrames = 0;
   private lastDetectTs = 0;
@@ -167,6 +167,19 @@ export class HandTracker {
     this.raise.reset();
   }
 
+  public calibrationHint(
+    first: { rawX: number; rawY: number },
+    second: { rawX: number; rawY: number }
+  ): string {
+    const finger = this.engine === 'finger-gun';
+    const right = second.rawX - first.rawX < (finger ? 0.10 : 0.032);
+    const down = second.rawY - first.rawY < (finger ? 0.09 : 0.022);
+    if (right && down) return 'Move your hand down and to the right.';
+    if (right) return 'Move your hand farther right.';
+    if (down) return 'Move your hand a little lower.';
+    return '';
+  }
+
   // Map two comfortable hand positions to the two calibration targets.
   public applyTwoPointCalibration(
     p1: { rawX: number; rawY: number; screenX: number; screenY: number },
@@ -177,22 +190,11 @@ export class HandTracker {
     const dScrX = p2.screenX - p1.screenX;
     const dScrY = p2.screenY - p1.screenY;
 
-    const finger = this.engine === 'finger-gun';
-    if (Math.abs(dRawX) < (finger ? 0.10 : 0.032) || Math.abs(dRawY) < (finger ? 0.09 : 0.022)) {
-      return {
-        ok: false,
-        error: 'Move your whole hand farther between the top-left and bottom-right targets.',
-      };
-    }
+    const hint = this.calibrationHint(p1, p2);
+    if (hint) return { ok: false, error: hint };
 
     const fullSpanX = dRawX / dScrX;
     const fullSpanY = dRawY / dScrY;
-    if (fullSpanX <= 0.04 || fullSpanY <= 0.03) {
-      return {
-        ok: false,
-        error: 'Aimed in reversed order — point at Top-Left (1) first, then Bottom-Right (2)!',
-      };
-    }
 
     const halfSpanX = clamp(fullSpanX * 0.5, 0.04, 0.65);
     const halfSpanY = clamp(fullSpanY * 0.5, 0.03, 0.55);
@@ -436,7 +438,7 @@ export class HandTracker {
       this.stopWebcam();
       const msg = err instanceof Error ? err.message : String(err);
       this.state.error = msg;
-      this.state.statusText = `Camera unavailable: ${msg}`;
+      this.state.statusText = `Camera unavailable — ${msg}`;
       return false;
     }
   }
@@ -446,10 +448,11 @@ export class HandTracker {
     this.player.reset();
     this.lastVideoTime = -1;
     this.lastInferMs = 0;
+    this.framePending = true;
     if (typeof videoEl.requestVideoFrameCallback === 'function') {
-      const onFrame: VideoFrameRequestCallback = (_, metadata) => {
-        this.frameTime = metadata.mediaTime;
+      const onFrame = () => {
         if (this.videoEl === videoEl && this.stream) {
+          this.framePending = true;
           this.vfcHandle = videoEl.requestVideoFrameCallback(onFrame);
         }
       };
@@ -460,7 +463,7 @@ export class HandTracker {
   private stopVideoFramePump(): void {
     if (this.vfcHandle !== null) this.videoEl?.cancelVideoFrameCallback(this.vfcHandle);
     this.vfcHandle = null;
-    this.frameTime = -1;
+    this.framePending = false;
   }
 
   public stopWebcam(): void {
@@ -473,6 +476,7 @@ export class HandTracker {
       this.videoEl.srcObject = null;
     }
     this.state.cameraActive = false;
+    this.state.statusText = 'Camera off';
     this.state.reticles = [];
     this.state.handsDetected = 0;
     this.state.rawMirroredHands = [];
@@ -497,6 +501,7 @@ export class HandTracker {
           y: this.mousePos.y,
           rawX: this.mousePos.x,
           rawY: this.mousePos.y,
+          sampleMs: nowMs,
           recoil: this.mouseRecoil,
           lockProgress: 0,
         },
@@ -505,23 +510,27 @@ export class HandTracker {
     }
 
     const activeModel = this.engine === 'pose-arm' ? this.poseLandmarker : this.handLandmarker;
-    if (
-      !activeModel ||
-      !this.videoEl ||
-      !this.state.cameraActive ||
-      this.videoEl.readyState < 2 ||
-      this.videoEl.videoWidth <= 0 ||
-      this.videoEl.videoHeight <= 0
-    ) {
+    if (!activeModel || !this.videoEl || !this.state.cameraActive) {
       this.state.reticles = [];
       return this.state;
     }
 
-    const videoTime = this.vfcHandle === null ? this.videoEl.currentTime : this.frameTime;
-    if (videoTime !== this.lastVideoTime) {
-      // Use camera timestamps. A busy render frame shouldn't change sensitivity.
-      const frameDt = Math.min(0.1, videoTime - this.lastVideoTime);
-      this.lastVideoTime = videoTime;
+    const video = this.videoEl;
+    if (video.readyState < 2 || !video.videoWidth || !video.videoHeight) {
+      this.state.reticles = [];
+      this.state.handsDetected = 0;
+      this.state.rawMirroredHands = [];
+      this.state.statusText = 'Waiting for camera video';
+      return this.state;
+    }
+
+    // Each callback announces a new frame, even when mediaTime repeats.
+    // Consume the newest frame once and time the filter on the game clock.
+    const fresh = this.vfcHandle === null ? video.currentTime !== this.lastVideoTime : this.framePending;
+    if (fresh) {
+      this.framePending = false;
+      this.lastVideoTime = video.currentTime;
+      const frameDt = Math.min(0.1, (nowMs - this.lastInferMs) / 1000);
       this.lastInferMs = nowMs;
       const ts = Math.max(this.lastDetectTs + 1, Math.floor(nowMs));
       this.lastDetectTs = ts;
@@ -540,8 +549,9 @@ export class HandTracker {
         this.consecutiveErrors = 0;
       } catch (err) {
         this.consecutiveErrors += 1;
+        this.state.statusText = 'Tracking error — restart the camera';
         console.warn('HandTracker detectForVideo error:', err);
-        if (this.consecutiveErrors >= 3 && this.activeDelegate === 'GPU') {
+        if (this.consecutiveErrors === 3 && this.activeDelegate === 'GPU') {
           void this.ensureModelLoaded(true);
         }
       }
@@ -562,6 +572,7 @@ export class HandTracker {
         y: slot.aim.y,
         rawX: slot.rawX,
         rawY: slot.rawY,
+        sampleMs: slot.lastSeenMs,
         recoil: slot.recoil,
         lockProgress: 0,
       });
@@ -569,6 +580,7 @@ export class HandTracker {
     if (!reticles.length) {
       this.state.handsDetected = 0;
       this.state.rawMirroredHands = [];
+      if (nowMs - this.lastInferMs > 120) this.state.statusText = 'Waiting for camera frames';
     }
     if (this.raiseEnabled && reticles.length) {
       this.state.statusText = this.raise.ready ? 'Lift free hand to fire' : 'Lower free hand into view';
@@ -680,7 +692,7 @@ export class HandTracker {
 
     this.state.handsDetected = seenSlots.size;
     if (seenSlots.size === 0) {
-      this.state.statusText = 'Step into view & raise an arm to aim at the screen!';
+      this.state.statusText = 'Face the camera and raise one wrist';
     } else if (seenSlots.size === 2) {
       this.state.statusText = 'Both arms tracked';
     } else {
@@ -752,7 +764,7 @@ export class HandTracker {
     }
 
     this.state.handsDetected = this.state.rawMirroredHands.length;
-    this.state.statusText = ['Show your index finger', 'Fingertip tracked', 'Both hands tracked'][this.state.handsDetected];
+    this.state.statusText = ['Show your palm and index finger closer to the camera', 'Fingertip tracked', 'Both hands tracked'][this.state.handsDetected];
   }
 
   private updateSlotMapped(
