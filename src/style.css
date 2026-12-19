@@ -584,6 +584,8 @@ body,
 }
 
 .wanted-card {
+  max-height: calc(100dvh - 36px);
+  overflow-y: auto;
   width: min(560px, 100%);
   background: rgba(32, 16, 8, 0.95);
   border: 2.5px solid var(--amber);
@@ -837,6 +839,14 @@ body,
 }
 
 /* Showcase-first streamlined front screen & collapsible options drawer */
+#aim-toggle {
+  margin-top: 12px;
+}
+
+#aim-hint {
+  margin: 7px 0 12px;
+}
+
 .quick-cam-row {
   display: flex;
   align-items: center;

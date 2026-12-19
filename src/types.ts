@@ -8,13 +8,9 @@ export interface AimCalibration {
   /** Mirrored raw hand coordinate (0..1) corresponding to screen center (0.5, 0.5) */
   centerRawX: number;
   centerRawY: number;
-  /** Half-width & half-height of screen in raw camera coords at refPalmSize */
+  /** Half-width and half-height of the aiming range in camera coordinates */
   halfSpanX: number;
   halfSpanY: number;
-  /** Reference palm scale at calibration distance for pinhole Z-distance compensation */
-  refPalmSize: number;
-  /** Estimate distance once when acquiring an uncalibrated hand */
-  autoDistance: boolean;
 }
 
 export interface AimReticle {
@@ -23,10 +19,9 @@ export interface AimReticle {
   /** Calibrated normalized screen coordinates 0..1 */
   x: number;
   y: number;
-  /** Raw mirrored aim point & palm scale (used during 2-point calibration) */
+  /** Raw mirrored aim point (used during 2-point calibration) */
   rawX: number;
   rawY: number;
-  palmSize: number;
   /** Visual recoil kick 0..1 */
   recoil: number;
   /** Optional 0..1 progress ring for Deadeye Auto-Lock hold mode */

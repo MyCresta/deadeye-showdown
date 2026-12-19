@@ -120,7 +120,7 @@ class DeadeyeShowdownApp {
   // 2-Point Hold-Steady Light-Gun Calibration State (zero accidental bounce!)
   private calActive = false;
   private calStep: 1 | 2 = 1;
-  private calPoint1: { rawX: number; rawY: number; palmSize: number } | null = null;
+  private calPoint1: { rawX: number; rawY: number } | null = null;
   private calSteadySec = 0;
   private calCooldownSec = 0;
   private calAnchorRaw: { x: number; y: number } | null = null;
@@ -204,6 +204,11 @@ class DeadeyeShowdownApp {
           ? 'Aim with one wrist. Lift the other above your shoulder to fire, then lower it to your chest.'
           : 'Aim with one finger. Lift the other hand above the camera midpoint to fire. Lower to reset.';
     }
+    document.getElementById('aim-hint')!.textContent = this.hands.getSource() === 'mouse'
+      ? 'Use the camera for hands-free play.'
+      : this.hands.getEngine() === 'pose-arm'
+        ? 'Across the room, raise an arm and aim with your wrist.'
+        : 'Extend your index finger and move your whole hand to aim.';
     const subtitle = document.querySelector<HTMLElement>('.game-subtitle')!;
     subtitle.textContent = this.hands.getSource() === 'mouse'
       ? 'Aim with the mouse and click to shoot.'
@@ -367,7 +372,7 @@ class DeadeyeShowdownApp {
     this.calAnchorRaw = null;
 
     if (this.calStep === 1) {
-      this.calPoint1 = { rawX, rawY, palmSize: r.palmSize };
+      this.calPoint1 = { rawX, rawY };
       this.calStep = 2;
       this.calCooldownSec = 1.15; // Give player clean time to move to Target 2!
       this.sfx.playHit(1);
@@ -378,7 +383,7 @@ class DeadeyeShowdownApp {
     if (this.calStep === 2 && this.calPoint1) {
       const res = this.hands.applyTwoPointCalibration(
         { ...this.calPoint1, screenX: this.calTargets[0].x, screenY: this.calTargets[0].y },
-        { rawX, rawY, palmSize: r.palmSize, screenX: this.calTargets[1].x, screenY: this.calTargets[1].y }
+        { rawX, rawY, screenX: this.calTargets[1].x, screenY: this.calTargets[1].y }
       );
       if (!res.ok) {
         this.sfx.playFoul();
@@ -463,7 +468,7 @@ class DeadeyeShowdownApp {
       });
     });
 
-    // Aim source & tracking engine toggle (TV Pose-Arm vs Close-Up Finger-Gun vs Mouse)
+    // Aim source and tracking engine
     document.querySelectorAll<HTMLButtonElement>('#aim-toggle .seg-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
         const val = btn.dataset.aim;
@@ -475,9 +480,12 @@ class DeadeyeShowdownApp {
           this.pipPlaceholder.classList.remove('hidden');
         } else {
           this.hands.setSource('webcam');
-          void this.hands.setEngine(val === 'finger-gun' ? 'finger-gun' : 'pose-arm').then(() => {
-            this.syncHardwareButtons();
-          });
+          void this.hands.setEngine(val === 'finger-gun' ? 'finger-gun' : 'pose-arm')
+            .catch((error: Error) => {
+              this.setupHwStatus.textContent = error.message;
+              this.hands.stopWebcam();
+            })
+            .finally(() => this.syncHardwareButtons());
         }
         this.syncSetupVisibility();
         this.syncFireModeUI();
@@ -532,7 +540,7 @@ class DeadeyeShowdownApp {
     document.getElementById('btn-cal-reset')!.addEventListener('click', () => {
       this.hands.resetCalibration();
       this.closeCalibration();
-      this.setupHwStatus.textContent = 'Reset to default Camera-Above-Screen aim offset.';
+      this.setupHwStatus.textContent = 'Restored the default aiming range.';
     });
 
     const syncSensitivity = (rawPct: number) => {
